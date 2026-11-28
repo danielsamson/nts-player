@@ -2507,3 +2507,10 @@ button.ntsmap__step:hover { color: var(--white); text-decoration: underline; }
 .ntsmap__now { border: 1px solid var(--white); padding: 10px; display: flex; flex-direction: column; gap: 4px; }
 .ntsmap__nowtrack { margin: 0; font: 700 16px/1.15 "NTS Condensed", "Arial Narrow", Arial, sans-serif; text-transform: uppercase; }
 .stage__mode--map { border-left: var(--rule); }
+
+/* episode page: why it can't play; older episodes on Mixcloud */
+.episode-why { margin: 6px 0 0; font-size: 13px; color: var(--white); border-left: 2px solid var(--white); padding-left: 8px; }
+.episode-why[hidden] { display: none; }
+.episode-mixcloud { margin: 6px 0 0; font-size: 12px; color: var(--grey-2); }
+.episode-mixcloud__link { background: none; border: 0; padding: 0; color: var(--grey-1); text-decoration: underline; cursor: pointer; font: inherit; }
+.episode-mixcloud__link:hover { color: var(--white); }

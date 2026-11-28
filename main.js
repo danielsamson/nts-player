@@ -82,6 +82,7 @@ function createWindow() {
     Menu.setApplicationMenu(null);
   }
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  if (process.argv.includes('--nts-debug')) win.webContents.openDevTools({ mode: 'detach' });   // npm run debug: the console, with the playback log
 
   // Open any links (e.g. show pages) in the normal browser
   win.webContents.setWindowOpenHandler(({ url }) => {

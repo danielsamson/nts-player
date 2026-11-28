@@ -6,6 +6,21 @@
 // (url "mixcloud:/NTSRadio/<episode>/"), played the same way through Mixcloud's widget.
 // https://www.mixcloud.com/developers/widget/
 
+// Playback log: each step from picking an episode to hearing it, for when something doesn't play.
+// Ctrl/Cmd+Shift+L copies it; with `npm run debug` it's also in the developer console.
+const PlayLog = (() => {
+  const lines = [];
+  return {
+    add: (...m) => {
+      const line = `${new Date().toISOString().slice(11, 19)} ${m.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')}`;
+      lines.push(line);
+      if (lines.length > 300) lines.shift();
+      console.info('[play]', ...m);
+    },
+    text: () => lines.join('\n')
+  };
+})();
+
 const ArchivePlayer = (() => {
   const listeners = new Set();
   const state = {
@@ -69,6 +84,7 @@ const ArchivePlayer = (() => {
       widget.getDuration((d) => { state.duration = d || 0; emit(); });
     });
     widget.bind(E.PLAY, () => {
+      if (!state.playing) PlayLog.add('soundcloud: playing', state.episode?.episode);
       state.playing = true; state.loading = false; state.error = null;
       widget.getDuration((d) => { state.duration = d || state.duration; emit(); });
       if (pendingSeek != null) { startSeek(pendingSeek); pendingSeek = null; }
@@ -87,8 +103,8 @@ const ArchivePlayer = (() => {
     });
     widget.bind(E.PLAY_PROGRESS, (e) => {
       if (seekTarget != null) {
-        if (Math.abs(e.currentPosition - seekTarget) < 4000) { seekTarget = null; guardUntil = Math.min(guardUntil, Date.now() + 10000); jumpEnd(); }   // seems to have landed
-        else if (Date.now() - seekStarted > 45000) { seekTarget = null; guardTarget = null; jumpEnd(); }                                                // give up
+        if (Math.abs(e.currentPosition - seekTarget) < 4000) { PlayLog.add('soundcloud: seek landed at', Math.round(seekTarget / 1000) + 's', `after ${seekTries} tries`); seekTarget = null; guardUntil = Math.min(guardUntil, Date.now() + 10000); jumpEnd(); }   // seems to have landed
+        else if (Date.now() - seekStarted > 45000) { PlayLog.add('soundcloud: gave up seeking to', Math.round(seekTarget / 1000) + 's'); seekTarget = null; guardTarget = null; jumpEnd(); }   // give up
         else {
           if (Date.now() - seekLastTry > 800) trySeek();
           state.position = seekTarget;      // show where we're going, not 0:00
@@ -109,8 +125,9 @@ const ArchivePlayer = (() => {
       emit();
     });
     widget.bind(E.ERROR, () => {
+      PlayLog.add('soundcloud: ERROR', state.episode?.episode, state.episode?.url);
       state.playing = false; state.loading = false;
-      state.error = 'This episode could not be played.';
+      state.error = 'SoundCloud couldn’t play this episode.';
       emit();
     });
   }
@@ -130,7 +147,7 @@ const ArchivePlayer = (() => {
     primed = null; loadedAt = Date.now(); seekTarget = null; guardTarget = null; pendingSeek = null;
     Object.assign(state, { finished: false, episode, playing: false, loading: true, position: startMs, duration: 0, error: null });
     emit();
-    if (typeof Mixcloud === 'undefined') { Object.assign(state, { loading: false, error: 'This episode could not be played.' }); emit(); return; }
+    if (typeof Mixcloud === 'undefined') { PlayLog.add('mixcloud: widget script missing'); Object.assign(state, { loading: false, error: 'An older episode (on Mixcloud): Mixcloud’s player didn’t load.' }); emit(); return; }
     const key = episode.url.replace(/^mixcloud:/, '');
     const f = document.createElement('iframe');
     f.className = 'sc-frame';
@@ -142,12 +159,15 @@ const ArchivePlayer = (() => {
     const me = { iframe: f, w };
     mix = me;
     let jumped = !(startMs > 0) && !(fraction > 0);
-    const failed = setTimeout(() => { if (mix === me && !state.playing && state.loading) { Object.assign(state, { loading: false, error: 'This episode could not be played.' }); emit(); } }, 30000);
+    PlayLog.add('mixcloud: loading', key);
+    const failed = setTimeout(() => { if (mix === me && !state.playing && state.loading) { PlayLog.add('mixcloud: nothing after 30s (player never started)', key); Object.assign(state, { loading: false, error: 'An older episode (on Mixcloud): Mixcloud didn’t start it.' }); emit(); } }, 30000);
     w.ready.then(() => {
+      PlayLog.add('mixcloud: player ready');
       if (mix !== me) return;
       if (typeof w.setVolume === 'function') w.setVolume(volume);
       w.events.play.on(async () => {
         if (mix !== me) return;
+        if (!state.playing) PlayLog.add('mixcloud: playing', key);
         clearTimeout(failed);
         Object.assign(state, { playing: true, loading: false, error: null });
         if (!state.duration) state.duration = Math.round((await w.getDuration().catch(() => 0)) * 1000);
@@ -160,7 +180,7 @@ const ArchivePlayer = (() => {
       });
       w.events.pause.on(() => { if (mix === me) { state.playing = false; emit(); } });
       w.events.ended.on(() => { if (mix === me) { Object.assign(state, { playing: false, finished: true, position: state.duration }); emit(); } });
-      w.events.error.on(() => { if (mix === me) { Object.assign(state, { playing: false, loading: false, error: 'This episode could not be played.' }); emit(); } });
+      w.events.error.on((e) => { PlayLog.add('mixcloud: ERROR', key, e); if (mix === me) { Object.assign(state, { playing: false, loading: false, error: 'An older episode (on Mixcloud): Mixcloud couldn’t play it.' }); emit(); } });
       w.events.progress.on((pos, dur) => {
         if (mix !== me) return;
         state.position = Math.round(pos * 1000);
@@ -174,6 +194,7 @@ const ArchivePlayer = (() => {
   // Load an episode and start playing, optionally from a position in ms
   // fraction: when there's no time, how far through to start (it waits for the length)
   function load(episode, startMs = 0, fraction = null) {
+    PlayLog.add('load', episode.show + '/' + episode.episode, isMix(episode.url) ? 'via Mixcloud' : 'via SoundCloud', startMs > 0 ? `at ${Math.round(startMs / 1000)}s` : fraction ? `at ${Math.round(fraction * 100)}% (no time in tracklist)` : 'from the start');
     if (isMix(episode.url)) { mixLoad(episode, startMs, fraction); return; }
     mixStop();
     pendingFraction = !(startMs > 0) && fraction > 0 && fraction < 1 ? fraction : null;

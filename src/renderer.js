@@ -269,7 +269,7 @@ function renderNowbar() {
     $('nowKind').textContent = 'Archive';
     $('nowLabel').textContent = a.episode.title;
     $('next').textContent = !navigator.onLine ? 'Offline · waiting for a connection'
-      : a.error ? `${a.error}${localStorage.getItem('autoplay') !== '0' ? ' Skipping…' : ''}`
+      : a.error ? `${a.error}${localStorage.getItem('autoplay') !== '0' && Archive.wasAutoplayed?.(a.episode.show, a.episode.episode) ? ' Skipping…' : ''}`
       : a.loading ? 'Loading…'
       : [nowTrackText(a), `${fmtMs(a.position)} / ${a.duration ? fmtMs(a.duration) : '–'}`].filter(Boolean).join(' · ');
     $('seekFill').style.width = a.duration ? `${Math.min(100, (a.position / a.duration) * 100)}%` : '0%';
@@ -336,8 +336,10 @@ ArchivePlayer.onChange(renderNowbar);
   let handled = null;
   ArchivePlayer.onChange((a) => {
     if (!a.episode || source !== 'archive') return;
-    // An episode that won't play: move on after a moment (when autoplay is on)
-    if (a.error && navigator.onLine && localStorage.getItem('autoplay') !== '0') {
+    // An episode that won't play: move on after a moment, if autoplay picked it. One you picked
+    // yourself stays, with the reason, so you know what can't play and why
+    if (a.error) PlayLog.add('failed:', `${a.episode.show}/${a.episode.episode}`, a.error);
+    if (a.error && navigator.onLine && localStorage.getItem('autoplay') !== '0' && Archive.wasAutoplayed(a.episode.show, a.episode.episode)) {
       const key = `err:${a.episode.show}/${a.episode.episode}`;
       if (handled === key) return;
       handled = key;
@@ -1268,6 +1270,15 @@ async function findLiveSaveTarget(t) {
 
 // Now playing › On the map: opens on the artist you're hearing (else the show)
 $('stageMap').addEventListener('click', (e) => { e.stopPropagation(); NtsMap.open({ now: true }); });
+
+// Ctrl/Cmd+Shift+L: copy the playback log (to paste into a bug report)
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
+    e.preventDefault();
+    const text = `NTS Player playback log\n${PlayLog.text() || '(nothing yet)'}`;
+    navigator.clipboard.writeText(text).then(() => showSnack('Playback log copied'), () => showSnack('Couldn’t copy the log'));
+  }
+}, true);
 
 // ---- The bar takes you back to what's playing: the episode and its tracklist, or the live channel ----
 function goToNowPlaying() {

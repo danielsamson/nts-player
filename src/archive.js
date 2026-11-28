@@ -1342,11 +1342,25 @@ const Archive = (() => {
         playBtn.disabled = !url;
         playBtn.classList.toggle('episode-play--active', loaded && s.playing);
         playBtn.textContent = !url ? 'Not available to stream'
+          : loaded && s.error ? 'Try again'
           : loaded && s.loading ? 'Loading…'
           : loaded && s.playing ? 'Pause episode'
           : resume > 1000 ? `Resume from ${fmtOffset(Math.floor(resume / 1000))}` : 'Play episode';
         startOver.hidden = !url || (loaded && s.playing) || !(resume > 1000);
+        // what can't play, and why
+        why.hidden = !(loaded && s.error) && !(!url);
+        why.textContent = !url ? 'NTS has no audio for this episode.' : loaded && s.error ? s.error : '';
       };
+      const why = el('p', 'episode-why'); why.hidden = true;
+      // older episodes play from NTS's Mixcloud (before NTS used SoundCloud)
+      const older = String(url).startsWith('mixcloud:');
+      const mixNote = el('p', 'episode-mixcloud');
+      if (older) {
+        mixNote.append('An older episode: it plays from NTS’s Mixcloud. ');
+        const a = el('button', 'episode-mixcloud__link', 'Open on Mixcloud ›');
+        a.addEventListener('click', () => window.nts.openLink({ web: `https://www.mixcloud.com${url.replace(/^mixcloud:/, '')}`, apps: [] }));
+        mixNote.append(a);
+      }
       playBtn.addEventListener('click', () => {
         if (ArchivePlayer.isLoaded(show, episode)) togglePlayback();
         else playArchive(info, History.resumeAt(show, episode));
@@ -1369,7 +1383,7 @@ const Archive = (() => {
         paintAuto();
       });
       paintAuto();
-      body.append(playBtn, startOver, autoplay, mynts);
+      body.append(playBtn, why, ...(older ? [mixNote] : []), startOver, autoplay, mynts);
       if (current.lucky) body.append(luckyButton({ again: true }));
       if (ep.description) body.append(el('p', 'broadcast-description detail__desc', ep.description));
       if (url) {
@@ -1499,12 +1513,14 @@ const Archive = (() => {
     return out;
   }
 
+  let autoplayed = '';
   async function playNext(finished) {
     for (const cand of await nextEpisodes(finished.show, finished.episode)) {
       try {
         const { info } = await fetchEpisode(cand.show, cand.episode);
         if (!info.url) continue;
         playArchive(info, 0);
+        autoplayed = `${cand.show}/${cand.episode}`;          // chosen by autoplay: a failure here moves on
         showSnack(`Up next: ${info.title}${info.date ? ' · ' + info.date : ''}`);
         if (current.type === 'episode' && current.show === finished.show && current.episode === finished.episode) {
           go({ type: 'episode', show: cand.show, episode: cand.episode });   // follow along if you were watching it
@@ -1548,14 +1564,15 @@ const Archive = (() => {
     async playFrom(show, episode, offsetSec = 0, fraction = null) {
       try {
         const { info } = await fetchEpisode(show, episode);
-        if (!info.url) { showSnack('This episode isn’t available to stream'); return false; }
+        if (!info.url) { PlayLog.add('no audio for', show + '/' + episode); showSnack('This episode isn’t available to stream'); return false; }
         if (ArchivePlayer.isLoaded(show, episode)) {
+          PlayLog.add('already loaded: seeking', show + '/' + episode);
           switchToArchive();
           const d = ArchivePlayer.state.duration;
           ArchivePlayer.seek(offsetSec > 0 ? offsetSec * 1000 : fraction && d ? Math.round(d * fraction) : 0);
         } else playArchive(info, offsetSec * 1000, offsetSec > 0 ? null : fraction);
         return true;
-      } catch { showSnack('Couldn’t load the episode'); }
+      } catch (e) { PlayLog.add('could not load', show + '/' + episode, String(e)); showSnack('Couldn’t load the episode'); }
     },
     tagButtons,
     resumeLast,
@@ -1614,13 +1631,17 @@ const Archive = (() => {
       const off = t ? (t.offset ?? t.offset_estimate) : null;
       // no time in the tracklist: guess from where it sits in the list (track 12 of 20 ≈ 58% in)
       const frac = t && tl.length > 1 ? (tl.indexOf(t) + 0.5) / tl.length : null;
+      PlayLog.add('track in tracklist:', t ? `#${tl.indexOf(t) + 1} of ${tl.length}` : `not found (${tl.length} tracks)`, Number.isFinite(off) ? `time ${off}s` : 'no time');
       return this.playFrom(show, episode, Number.isFinite(off) ? off : 0, Number.isFinite(off) ? null : frac);
     },
     // Play a track from an episode that played it (NTS track search)
-    // a different episode each time you ask (not the one playing), from where it was played in it
+    // a different episode each time you ask (not the one playing), from where it was played in it.
+    // SoundCloud episodes first (the older, Mixcloud ones only if there's nothing else); it says so
+    // only once the audio starts, and tries the next episode if one won't play
     async playTrack(t) {
       const info = await TrackInfo.find(t).catch(() => null);
       const plays = (info?.plays || []).map((pl) => ({ ...parsePath(pl.path), uid: pl.uid, title: pl.title })).filter((p) => p.episode);
+      PlayLog.add('play track', `${t.artist} – ${t.title}:`, `${plays.length} episodes found by NTS search`);
       if (!plays.length) { showSnack('Couldn’t find an episode with this track'); return false; }
       const k = Chart.key(t.artist, t.title);
       const tried = (playedFrom.get(k) || new Set());
@@ -1628,13 +1649,34 @@ const Archive = (() => {
       let pool = plays.filter((p) => p.episode !== now && !tried.has(p.episode));
       if (!pool.length) { tried.clear(); pool = plays.filter((p) => p.episode !== now); }
       if (!pool.length) pool = plays;
-      const p = pool[Math.floor(Math.random() * pool.length)];
-      tried.add(p.episode); playedFrom.set(k, tried);
-      const ok = await this.playTrackIn(p.show, p.episode, { uid: p.uid, title: t.title });
-      if (ok && plays.length > 1) showSnack(`Playing it in ${p.title || p.show}: press play again for another show`);
-      return ok;
+      pool.sort(() => Math.random() - 0.5);
+      // which have SoundCloud audio (episode details are cached, so asking is cheap after the first time)
+      const withAudio = await Promise.all(pool.slice(0, 8).map((p) => fetchEpisode(p.show, p.episode).then(({ info: x }) => ({ ...p, url: x.url }), () => ({ ...p, url: '' }))));
+      const order = [...withAudio.filter((p) => p.url && !p.url.startsWith('mixcloud:')), ...withAudio.filter((p) => p.url?.startsWith('mixcloud:'))];
+      PlayLog.add('candidates:', order.map((p) => `${p.episode}${p.url.startsWith('mixcloud:') ? ' (mixcloud)' : ''}`).slice(0, 5).join(', ') || 'none with audio');
+      for (const p of order.slice(0, 3)) {
+        tried.add(p.episode); playedFrom.set(k, tried);
+        const ok = await this.playTrackIn(p.show, p.episode, { uid: p.uid, title: t.title });
+        if (!ok) continue;
+        const started = await new Promise((res) => {
+          const t0 = Date.now();
+          const off = ArchivePlayer.onChange((st) => {
+            if (st.episode?.episode !== p.episode) { off(); res(false); return; }
+            if (st.playing) { off(); res(true); } else if (st.error || Date.now() - t0 > 35000) { off(); res(false); }
+          });
+          setTimeout(() => { off(); res(ArchivePlayer.state.playing && ArchivePlayer.state.episode?.episode === p.episode); }, 36000);
+        });
+        if (started) {
+          if (plays.length > 1) showSnack(`Playing it in ${p.title || p.show}: press play again for another show`);
+          return true;
+        }
+        PlayLog.add('did not start, trying the next episode:', p.episode);
+      }
+      showSnack('Couldn’t play this track from any of the episodes tried. Ctrl+Shift+L copies what happened');
+      return false;
     },
     showArtist(name) { started = true; go({ type: 'artist', name }); },
+    wasAutoplayed: (show, episode) => autoplayed === `${show}/${episode}`,
     showTrack(artist, title, { fromLive } = {}) {
       started = true;
       if (fromLive) { go({ type: 'track', artist, title, returnLive: true }); view = 'archive'; return; }

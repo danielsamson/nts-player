@@ -408,8 +408,9 @@ const NtsMap = (() => {
           r.append(b);
         });
       }).catch(() => {});
-      const near = data.artists.map((r, j) => [j, (r[1] - a[1]) ** 2 + (r[2] - a[2]) ** 2]).filter(([j]) => j !== at.artist).sort((p, q) => p[1] - q[1]).slice(0, 8).map(([j]) => j);
+      const near = data.artists.map((r, j) => [j, (r[1] - a[1]) ** 2 + (r[2] - a[2]) ** 2]).filter(([j]) => j !== at.artist && !fewPlays.has(j)).sort((p, q) => p[1] - q[1]).slice(0, 8).map(([j]) => j);
       body.push(h('Artists nearby'), artistChips(near));
+      if (fewPlays.has(at.artist)) body.push(el('p', 'ntsmap__meta', `Played on ${a[5]} show${a[5] === 1 ? '' : 's'} so far: placed where they were played. Too few to say who else is like them yet.`));
     } else if (at.sub >= 0) {
       const sb = data.subs[at.sub];
       body.push(el('p', 'ntsmap__kind', `Neighbourhood · ${yearCount(showsIn.sub[at.sub])}`), el('h2', 'ntsmap__title2', subName(at.sub)),
@@ -565,6 +566,7 @@ const NtsMap = (() => {
   // An artist without a place of their own (the map keeps the best known few thousand): put them at
   // the middle of the shows that play them most, in the neighbourhood most of those shows are in
   const placed2 = new Map();
+  const fewPlays = new Set();          // placed from track search: too few shows to say who's like them
   async function placeArtist(name) {
     const k = Chart.norm(name);
     const have = data.artists.findIndex((r) => Chart.norm(r[0]) === k);
@@ -572,13 +574,21 @@ const NtsMap = (() => {
     if (placed2.has(k)) return placed2.get(k);
     const res = await Archive.artist(name).catch(() => null);
     const index = nowIndex || new Map(data.shows.map((r, i) => [r[0], i]));
-    const where = (res?.x?.top || []).map(([s, c]) => [index.get(s), c]).filter(([i]) => i != null);
+    let where = (res?.x?.top || []).map(([s, c]) => [index.get(s), c]).filter(([i]) => i != null);
+    let label = res?.x?.name, count = res?.x?.shows, few = false;
+    if (!where.length) {
+      // played on fewer than 3 shows (no artist file): where NTS's track search says they were played
+      const plays = await Archive.artistPlays(name).catch(() => new Map());
+      where = [...plays].map(([s, l]) => [index.get(s), l.length]).filter(([i]) => i != null);
+      label = name; count = plays.size; few = true;
+    }
     if (!data || !where.length) return -1;
     const tot = where.reduce((a, [, c]) => a + c, 0);
     const x = where.reduce((a, [i, c]) => a + S(i)[1] * c, 0) / tot, y = where.reduce((a, [i, c]) => a + S(i)[2] * c, 0) / tot;
     const votes = new Map(); where.forEach(([i, c]) => votes.set(S(i)[4], (votes.get(S(i)[4]) || 0) + c));
     const sub = [...votes].sort((a, b) => b[1] - a[1])[0][0];
-    const ai = data.artists.push([res.x.name, x + 0.004, y - 0.004, data.subs[sub][4], sub, res.x.shows, where.map(([i]) => i)]) - 1;
+    const ai = data.artists.push([label, x + 0.004, y - 0.004, data.subs[sub][4], sub, count, where.sort((p, q) => q[1] - p[1]).map(([i]) => i).slice(0, 8)]) - 1;
+    if (few) fewPlays.add(ai);
     artistsIn.zone[data.subs[sub][4]].push(ai); artistsIn.sub[sub].push(ai);
     placed2.set(k, ai);
     return ai;

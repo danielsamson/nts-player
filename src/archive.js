@@ -1304,7 +1304,8 @@ const Archive = (() => {
       api(`/api/v2/shows/${show}/episodes/${episode}/tracklist`).catch(() => ({ results: [] }))
     ]);
     const info = {
-      show, episode, url: soundcloudUrl(ep), title: ep.name, img: pick(ep.media),
+      // SoundCloud where NTS has it there; older episodes are on NTS's Mixcloud, under the same name
+      show, episode, url: soundcloudUrl(ep) || (ep.episode_alias ? `mixcloud:/NTSRadio/${ep.episode_alias}/` : ''), title: ep.name, img: pick(ep.media),
       date: ep.broadcast ? fmtDate(ep.broadcast) : '', location: ep.location_long || '',
       tracks: tl.results || []
     };

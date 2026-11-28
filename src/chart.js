@@ -27,8 +27,8 @@ const Chart = (() => {
   }
   function rowsOf(data, limit = 100, fam = null) {
     const shows = data.showList;
-    return chartTracks(data, fam).slice(0, limit).map(({ t: [artist, title, , , l], shows: s, episodes }) => ({
-      artist, title, episodes, shows: s,
+    return chartTracks(data, fam).slice(0, limit).map(({ t: [artist, title, , , l, , , , perYear], shows: s, episodes }) => ({
+      artist, title, episodes, shows: s, perYear,          // perYear: the all-years chart's shows per year
       latest: { show: shows[l[0]], episode: l[1], offset: l[2], d: l[3], title: (data.names?.[shows[l[0]]] || [])[0] || showName(shows[l[0]]) }
     }));
   }

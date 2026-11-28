@@ -422,7 +422,7 @@ const Archive = (() => {
             const k = Chart.key(r.artist, r.title);
             if (k === me) continue;
             const x = got.get(k) || { artist: r.artist, title: r.title, eps: [] };
-            if (!x.eps.some((e) => e.episode === ep.episode)) x.eps.push({ show: ep.show, episode: ep.episode, title: pl.title, offset: r.offset ?? r.offset_estimate, before: j < at });
+            if (!x.eps.some((e) => e.episode === ep.episode)) x.eps.push({ show: ep.show, episode: ep.episode, title: pl.title, offset: r.offset ?? r.offset_estimate, frac: (j + 0.5) / tl.length, before: j < at });
             got.set(k, x);
           }
         }
@@ -542,7 +542,7 @@ const Archive = (() => {
         const li = trackRow({ artist: x.artist, title: x.title }, {
           title: 'Open track',
           onClick: () => go({ type: 'track', artist: x.artist, title: x.title }),
-          onPlay: () => Archive.playFrom(e.show, e.episode, Number.isFinite(e.offset) ? e.offset : 0)
+          onPlay: () => Archive.playFrom(e.show, e.episode, Number.isFinite(e.offset) ? e.offset : 0, Number.isFinite(e.offset) ? null : e.frac)
         });
         li.querySelector('.track__play').title = `Hear it in ${e.title}${e.before ? ', just before this one' : ', right after this one'}`;
         li.querySelector('.track__text').append(el('span', 'chart-row__count',
@@ -563,6 +563,8 @@ const Archive = (() => {
     }).catch(() => {});
     return box;
   }
+
+  const playedFrom = new Map();       // track key -> episodes you've heard it in (so play goes somewhere new)
 
   // ---- Track page: big cover, details, links, where it was played ----
   async function renderTrack(t) {
@@ -1025,16 +1027,16 @@ const Archive = (() => {
 
   // ---- Most played on NTS: a chart from tracklists (Chart, chart.js) ----
   const monthLabel = (m) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5) - 1, 15)).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const periodLabel = (p) => (p === 'recent' ? 'Last 30 days' : /^\d{4}$/.test(p) ? (+p === new Date().getUTCFullYear() ? `${p} so far` : `All of ${p}`) : monthLabel(p));
+  const periodLabel = (p) => (p === 'recent' ? 'Last 30 days' : p === 'all' ? 'All years' : /^\d{4}$/.test(p) ? (+p === new Date().getUTCFullYear() ? `${p} so far` : `All of ${p}`) : monthLabel(p));
   function chartRow(r, i) {
     const t = { artist: r.artist, title: r.title, time: String(i + 1) };
     const li = trackRow(t, {
       title: 'Open track',
       onClick: () => go({ type: 'track', artist: r.artist, title: r.title }),
-      onPlay: () => Archive.playFrom(r.latest.show, r.latest.episode, Number.isFinite(r.latest.offset) ? r.latest.offset : 0)
+      onPlay: () => Archive.playTrack({ artist: r.artist, title: r.title })
     });
     li.classList.add('chart-row');
-    li.querySelector('.track__play').title = `Play it in ${r.latest.title}, the latest episode that played it`;
+    li.querySelector('.track__play').title = r.shows > 1 ? `Play it where one of the ${r.shows} shows played it (press again for another)` : `Play it in ${r.latest.title}`;
     li.querySelector('.track__text').append(el('span', 'chart-row__count',
       `${r.shows} show${r.shows === 1 ? '' : 's'}${r.episodes > r.shows ? ` · ${r.episodes} episodes` : ''}`));
     return li;
@@ -1043,6 +1045,20 @@ const Archive = (() => {
     const ol = el('ol', 'tracks archive-tracks chart-list');
     const rows = genre ? res.rowsFor(genre, limit) : res.rows.slice(0, limit);
     rows.forEach((r, i) => ol.append(chartRow(r, i)));
+    // all years: a line of shows per year (from the chart itself)
+    if (res.period === 'all') {
+      const years = res.data.years || [];
+      [...ol.children].forEach((li, i) => {
+        const s = rows[i].perYear;
+        if (!s?.length) return;
+        const box = el('span', 'chart-row__trend');
+        const sp = Chart.spark(s);
+        sp.setAttribute('aria-label', `Shows per year, ${years[0]}–${years[years.length - 1]}: ${s.join(', ')}`);
+        box.append(sp);
+        li.querySelector('.track__actions').prepend(box);
+      });
+      return ol;
+    }
     // trends: a line of shows per month over the past year, and movement since last month
     Chart.trend(res.period, 12, genre).then((tr) => {
       [...ol.children].forEach((li, i) => {
@@ -1114,6 +1130,7 @@ const Archive = (() => {
     Chart.months().then((ms) => {
       pick.replaceChildren();
       addOpt('recent');
+      addOpt('all');
       const years = [...new Set(ms.map((m) => m.slice(0, 4)))];
       const yg = el('optgroup'); yg.label = 'Years';
       const mg = el('optgroup'); mg.label = 'Months';
@@ -1147,7 +1164,9 @@ const Archive = (() => {
       box.replaceChildren(
         el('p', 'chart-box__span', sel
           ? `${periodLabel(period)} · ${genreLabel(sel.name)}. Ranked by how many different shows played each track in episodes tagged ${genreLabel(sel.name)}.`
-          : `${periodLabel(period)} · ${res.episodes.toLocaleString()} episodes. Ranked by how many different shows played each track.`),
+          : period === 'all'
+            ? `Every year, ${res.data.years?.[0]}–${res.data.years?.[res.data.years.length - 1]} · ${res.episodes.toLocaleString()} episodes. Ranked by how many different shows played each track; the line is shows per year.`
+            : `${periodLabel(period)} · ${res.episodes.toLocaleString()} episodes. Ranked by how many different shows played each track.`),
         chartList(res, 100, sel?.id || null));
     };
     const now = Chart.peek(period);
@@ -1524,12 +1543,17 @@ const Archive = (() => {
       try { const { info } = await fetchEpisode(show, episode); if (info.url) ArchivePlayer.preload(info, offsetSec * 1000); } catch {}
     },
     // Play an episode from a position (seconds)
-    async playFrom(show, episode, offsetSec = 0) {
+    // fraction: with no time (offsetSec 0), how far through to start, e.g. from the track's place in the list
+    async playFrom(show, episode, offsetSec = 0, fraction = null) {
       try {
         const { info } = await fetchEpisode(show, episode);
-        if (!info.url) { showSnack('This episode isn’t available to stream'); return; }
-        if (ArchivePlayer.isLoaded(show, episode)) { switchToArchive(); ArchivePlayer.seek(offsetSec * 1000); }
-        else playArchive(info, offsetSec * 1000);
+        if (!info.url) { showSnack('This episode isn’t available to stream'); return false; }
+        if (ArchivePlayer.isLoaded(show, episode)) {
+          switchToArchive();
+          const d = ArchivePlayer.state.duration;
+          ArchivePlayer.seek(offsetSec > 0 ? offsetSec * 1000 : fraction && d ? Math.round(d * fraction) : 0);
+        } else playArchive(info, offsetSec * 1000, offsetSec > 0 ? null : fraction);
+        return true;
       } catch { showSnack('Couldn’t load the episode'); }
     },
     tagButtons,
@@ -1587,16 +1611,27 @@ const Archive = (() => {
       const tl = (await api(`/api/v2/shows/${show}/episodes/${episode}/tracklist`).catch(() => null))?.results || [];
       const t = tl.find((r) => uid && r.uid === uid) || tl.find((r) => title && Chart.norm(r.title) === Chart.norm(title));
       const off = t ? (t.offset ?? t.offset_estimate) : null;
-      await this.playFrom(show, episode, Number.isFinite(off) ? off : 0);
-      return Number.isFinite(off);
+      // no time in the tracklist: guess from where it sits in the list (track 12 of 20 ≈ 58% in)
+      const frac = t && tl.length > 1 ? (tl.indexOf(t) + 0.5) / tl.length : null;
+      return this.playFrom(show, episode, Number.isFinite(off) ? off : 0, Number.isFinite(off) ? null : frac);
     },
     // Play a track from an episode that played it (NTS track search)
+    // a different episode each time you ask (not the one playing), from where it was played in it
     async playTrack(t) {
       const info = await TrackInfo.find(t).catch(() => null);
-      const m = info?.match;
-      if (!m) { showSnack('Couldn’t find an episode with this track'); return false; }
-      await this.playFrom(m.show, m.episode, Number.isFinite(m.offset) ? m.offset : 0);
-      return true;
+      const plays = (info?.plays || []).map((pl) => ({ ...parsePath(pl.path), uid: pl.uid, title: pl.title })).filter((p) => p.episode);
+      if (!plays.length) { showSnack('Couldn’t find an episode with this track'); return false; }
+      const k = Chart.key(t.artist, t.title);
+      const tried = (playedFrom.get(k) || new Set());
+      const now = ArchivePlayer.state.episode?.episode;
+      let pool = plays.filter((p) => p.episode !== now && !tried.has(p.episode));
+      if (!pool.length) { tried.clear(); pool = plays.filter((p) => p.episode !== now); }
+      if (!pool.length) pool = plays;
+      const p = pool[Math.floor(Math.random() * pool.length)];
+      tried.add(p.episode); playedFrom.set(k, tried);
+      const ok = await this.playTrackIn(p.show, p.episode, { uid: p.uid, title: t.title });
+      if (ok && plays.length > 1) showSnack(`Playing it in ${p.title || p.show}: press play again for another show`);
+      return ok;
     },
     showArtist(name) { started = true; go({ type: 'artist', name }); },
     showTrack(artist, title, { fromLive } = {}) {

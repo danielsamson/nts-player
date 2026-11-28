@@ -17,6 +17,7 @@ const ArchivePlayer = (() => {
   let widget = null;
   let volume = 0.8;
   let pendingSeek = null;
+  let pendingFraction = null;   // start this far through (0..1) once the length is known: a track with no time
   // A seek requested before the audio is ready can be ignored by SoundCloud's player,
   // so keep asking until its position confirms it (or give up after a few tries)
   let seekTarget = null;
@@ -68,6 +69,10 @@ const ArchivePlayer = (() => {
       state.playing = true; state.loading = false; state.error = null;
       widget.getDuration((d) => { state.duration = d || state.duration; emit(); });
       if (pendingSeek != null) { startSeek(pendingSeek); pendingSeek = null; }
+      else if (pendingFraction != null) {
+        const f = pendingFraction; pendingFraction = null;
+        widget.getDuration((d) => { if (d) startSeek(Math.round(d * f)); else jumpEnd(); });
+      }
       emit();
     });
     widget.bind(E.PAUSE, () => { state.playing = false; emit(); });
@@ -108,7 +113,9 @@ const ArchivePlayer = (() => {
   }
 
   // Load an episode and start playing, optionally from a position in ms
-  function load(episode, startMs = 0) {
+  // fraction: when there's no time, how far through to start (it waits for the length)
+  function load(episode, startMs = 0, fraction = null) {
+    pendingFraction = !(startMs > 0) && fraction > 0 && fraction < 1 ? fraction : null;
     if (standby?.ready && standby.url === episode.url) { swapIn(episode, startMs); return; }
     if (standby?.url === episode.url) { try { standby.widget.pause(); } catch {} standby.url = null; }   // not warm yet: load it here instead
     primed = null;
@@ -123,7 +130,7 @@ const ArchivePlayer = (() => {
     state.duration = 0;
     state.error = null;
     pendingSeek = startMs > 0 ? startMs : null;
-    if (pendingSeek != null) jumpStart(); else jumpEnd();
+    if (pendingSeek != null || pendingFraction != null) jumpStart(); else jumpEnd();
     emit();
 
     if (!widget) {
@@ -190,7 +197,7 @@ const ArchivePlayer = (() => {
     primed = null; loadedAt = Date.now(); seekTarget = null; guardTarget = null;
     Object.assign(state, { finished: false, episode, playing: false, loading: true, position: startMs, duration: 0, error: null });
     pendingSeek = startMs > 0 ? startMs : null;      // it starts from 0:00, silent until the jump lands
-    if (pendingSeek != null) jumpStart(); else jumpEnd();
+    if (pendingSeek != null || pendingFraction != null) jumpStart(); else jumpEnd();
     bindEvents();
     widget.setVolume(level());
     widget.play();

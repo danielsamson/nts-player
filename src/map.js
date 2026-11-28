@@ -541,6 +541,10 @@ const NtsMap = (() => {
     const want = new Set(String(cur?.artist || '').split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?|\band\b)\s*/i).map((x) => Chart.norm(x)).filter(Boolean));
     want.add(Chart.norm(cur?.artist || ''));
     nowArtists = cur ? data.artists.map((r, k) => (want.has(Chart.norm(r[0])) ? k : -1)).filter((k) => k >= 0) : [];
+    if (cur && !nowArtists.length) {                       // not on the map: place them, then mark them
+      const first = String(cur.artist || '').split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?)\s*/i)[0];
+      placeArtist(first).then((ai) => { if (ai >= 0 && nowSig === sig) { nowArtists = [ai]; dirty = true; if (level() === 0 || at.show === nowShow) render(); } });
+    }
     nowTrackInfo = cur ? { artist: cur.artist, title: cur.title } : null;
     dirty = true;
     if (level() === 0 || at.show === nowShow || nowArtists.includes(at.artist)) render();
@@ -558,6 +562,28 @@ const NtsMap = (() => {
     if (btn?.isConnected) btn.textContent = label;
   }
 
+  // An artist without a place of their own (the map keeps the best known few thousand): put them at
+  // the middle of the shows that play them most, in the neighbourhood most of those shows are in
+  const placed2 = new Map();
+  async function placeArtist(name) {
+    const k = Chart.norm(name);
+    const have = data.artists.findIndex((r) => Chart.norm(r[0]) === k);
+    if (have >= 0) return have;
+    if (placed2.has(k)) return placed2.get(k);
+    const res = await Archive.artist(name).catch(() => null);
+    const index = nowIndex || new Map(data.shows.map((r, i) => [r[0], i]));
+    const where = (res?.x?.top || []).map(([s, c]) => [index.get(s), c]).filter(([i]) => i != null);
+    if (!data || !where.length) return -1;
+    const tot = where.reduce((a, [, c]) => a + c, 0);
+    const x = where.reduce((a, [i, c]) => a + S(i)[1] * c, 0) / tot, y = where.reduce((a, [i, c]) => a + S(i)[2] * c, 0) / tot;
+    const votes = new Map(); where.forEach(([i, c]) => votes.set(S(i)[4], (votes.get(S(i)[4]) || 0) + c));
+    const sub = [...votes].sort((a, b) => b[1] - a[1])[0][0];
+    const ai = data.artists.push([res.x.name, x + 0.004, y - 0.004, data.subs[sub][4], sub, res.x.shows, where.map(([i]) => i)]) - 1;
+    artistsIn.zone[data.subs[sub][4]].push(ai); artistsIn.sub[sub].push(ai);
+    placed2.set(k, ai);
+    return ai;
+  }
+
   // find: an artist on the map, a show by name, or an artist via the shows that play them
   async function find(q) {
     const want = Chart.norm(q);
@@ -568,11 +594,9 @@ const NtsMap = (() => {
     if (ai >= 0) { goArtist(ai); return; }
     const si = data.shows.findIndex((r, i) => Chart.norm(showName(i)) === want);
     if (si >= 0) { goShow(si); return; }
-    const res = await Archive.artist(q).catch(() => null);
+    const placed = await placeArtist(q);
     if (!box) return;
-    const index = new Map(data.shows.map((r, k) => [r[0], k]));
-    const where = (res?.x?.top || []).map(([s]) => index.get(s)).filter((k) => k != null);
-    if (where.length) { goShow(where[0]); status.textContent = `${res.x.name} isn’t on the map yet: this is the show that plays them most.`; return; }
+    if (placed >= 0) { goArtist(placed); return; }
     const loose = data.artists.findIndex((r) => Chart.norm(r[0]).startsWith(want));
     if (loose >= 0) { goArtist(loose); return; }
     const looseShow = data.shows.findIndex((r, i) => Chart.norm(showName(i)).includes(want));

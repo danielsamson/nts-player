@@ -116,15 +116,32 @@ ipcMain.handle('nts:api', async (_e, apiPath) => {
 // Finished months never change: kept on disk for good. The rest are refreshed every 6 hours.
 const CHARTS = 'https://raw.githubusercontent.com/danielsamson/nts-player/data/charts';
 const chartMem = new Map();
+const CHARTS_MIN_V = 6;            // saved chart files from older builds are fetched again
+async function refreshChart(name, file) {
+  try {
+    const res = await net.fetch(`${CHARTS}/${name}.json`);
+    if (!res.ok) return;
+    const data = await res.json();
+    chartMem.set(name, { at: Date.now(), data });
+    fs.writeFileSync(file, JSON.stringify(data));
+  } catch {}
+}
 ipcMain.handle('charts:get', async (_e, name) => {
-  if (typeof name !== 'string' || !/^(index|recent|similar|map|artists-[a-z0_]{2}|\d{4}-\d{2}|context-\d{4})$/.test(name)) throw new Error('Invalid chart');
+  if (typeof name !== 'string' || !/^(index|recent|all|similar|map|artists-[a-z0_]{2}|\d{4}-\d{2}|context-\d{4})$/.test(name)) throw new Error('Invalid chart');
   const hit = chartMem.get(name);
   if (hit && (hit.data.complete || Date.now() - hit.at < 6 * 3600e3)) return hit.data;
   const file = path.join(app.getPath('userData'), 'charts', `${name}.json`);
   let disk = null;
   try {
     disk = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (disk.complete) { chartMem.set(name, { at: Date.now(), data: disk }); return disk; }
+    // a finished month is kept, unless it's from an older build (no genres, years, ...) ; and every few
+    // days it's fetched again quietly, since months get rebuilt with new data
+    if (disk.complete && (disk.v || 0) >= CHARTS_MIN_V) {
+      chartMem.set(name, { at: Date.now(), data: disk });
+      const age = Date.now() - fs.statSync(file).mtimeMs;
+      if (age > 3 * 864e5) refreshChart(name, file);
+      return disk;
+    }
   } catch {}
   const res = await net.fetch(`${CHARTS}/${name}.json`).catch(() => null);
   if (!res && disk) return disk;                      // offline: the last copy will do

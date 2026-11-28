@@ -316,7 +316,82 @@ function periods() {
   return [...new Set(out)];
 }
 
-module.exports = { releaseYear, build };
+// ---- Most played across every year. Counted from the full tracklists in taste/ (the month files
+// keep only each month's top 2,000, which misses records played by a show or two a month for years);
+// genres and the episode to play from come from the month files where they have the track ----
+function buildAll() {
+  const dir = path.join(OUT, 'charts'), tdir = path.join(OUT, 'taste');
+  const tfiles = fs.existsSync(tdir) ? fs.readdirSync(tdir).filter((f) => /^\d{4}-\d{2}\.json$/.test(f)).sort() : [];
+  if (!tfiles.length) return;
+  const years = [...new Set(tfiles.map((f) => +f.slice(0, 4)))];
+  const tracks = new Map();          // key -> { a, t, e, shows: Set, byYear: [Set], first, last: [show, day] }
+  let episodes = 0, plays = 0;
+  for (const f of tfiles) {
+    let d;
+    try { d = JSON.parse(fs.readFileSync(path.join(tdir, f), 'utf8')); } catch { continue; }
+    const y = years.indexOf(+f.slice(0, 4));
+    for (const [si, day, list] of d.eps) {
+      episodes++; plays += list.length;
+      const show = d.showList[si];
+      for (const ti of new Set(list)) {
+        const [a, t] = d.tracks[ti];
+        const k = `${n(a)}|${n(t)}`;
+        let m = tracks.get(k);
+        if (!m) { m = { a, t, e: 0, shows: new Set(), byYear: years.map(() => null), first: day, last: [show, day] }; tracks.set(k, m); }
+        m.e++;
+        m.shows.add(show);
+        (m.byYear[y] ||= new Set()).add(show);
+        if (day < m.first) m.first = day;
+        if (day >= m.last[1]) m.last = [show, day];
+      }
+    }
+  }
+  const top = [...tracks].sort((a, b) => b[1].shows.size - a[1].shows.size || b[1].e - a[1].e).slice(0, KEEP_TRACKS);
+  const want = new Map(top);
+  // from the month files: an episode to play it from (with a time, where there is one), and genres
+  const famEps = new Map(), famName = new Map();
+  const latest = new Map(), fams = new Map();
+  for (const f of fs.readdirSync(dir).filter((x) => /^\d{4}-\d{2}\.json$/.test(x)).sort()) {
+    let d;
+    try { d = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { continue; }
+    (d.families || []).forEach(([id, name, e]) => { famEps.set(id, (famEps.get(id) || 0) + e); famName.set(id, name); });
+    for (const t of d.tracks) {
+      const k = `${n(t[0])}|${n(t[1])}`;
+      if (!want.has(k)) continue;
+      const lt = [d.showList[t[4][0]], t[4][1], t[4][2], t[4][3]];
+      const was = latest.get(k);
+      if (!was || (lt[2] != null && was[2] == null) || (lt[3] > was[3] && (lt[2] != null || was[2] == null))) latest.set(k, lt);
+      for (const [fi, ss, e] of t[7] || []) {
+        if (!Array.isArray(ss) || !d.families?.[fi]) continue;
+        const id = d.families[fi][0];
+        let g = fams.get(k); if (!g) fams.set(k, (g = new Map()));
+        let x = g.get(id); if (!x) g.set(id, (x = { shows: new Set(), e: 0 }));
+        ss.forEach((i) => x.shows.add(d.showList[i])); x.e += e;
+      }
+    }
+  }
+  const familyList = [...famEps].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const fi = new Map(familyList.map((id, i) => [id, i]));
+  const showList = [], ui = new Map();
+  const u = (s) => { if (!ui.has(s)) { ui.set(s, showList.length); showList.push(s); } return ui.get(s); };
+  const res = {
+    v: VERSION, period: 'all', generated: Date.now(), complete: false, years,
+    from: Date.UTC(years[0], 0, 1), to: Date.now(), episodes, plays, uniqueTracks: tracks.size,
+    // as a month file's tracks, plus [shows that played it each year] (indexes match years)
+    tracks: top.map(([k, m]) => {
+      const lt = latest.get(k) || [m.last[0], null, null, m.last[1] * DAY];
+      return [m.a, m.t, m.e, [...m.shows].map(u), [u(lt[0]), lt[1], lt[2], lt[3]], m.first * DAY, [],
+        [...(fams.get(k) || [])].map(([id, g]) => [fi.get(id), [...g.shows].map(u), g.e]), m.byYear.map((x) => (x ? x.size : 0))];
+    }),
+    families: familyList.map((id) => [id, famName.get(id), famEps.get(id)]),
+    names: {}, busiest: [], debuts: [], genres: [], artists: [], showEps: []
+  };
+  res.showList = showList;
+  fs.writeFileSync(path.join(dir, 'all.json'), JSON.stringify(res));
+  console.log(`all years: ${tfiles.length} months of tracklists, top ${top.length} of ${tracks.size} tracks`);
+}
+
+module.exports = { releaseYear, build, buildAll };
 if (require.main === module) (async () => {
   fs.mkdirSync(path.join(OUT, 'charts'), { recursive: true });
   for (const p of periods()) {
@@ -329,6 +404,7 @@ if (require.main === module) (async () => {
       fs.writeFileSync(path.join(OUT, 'taste', `${p}.json`), JSON.stringify(res.taste()));
     }
   }
+  try { buildAll(); } catch (e) { console.log(`all years: ${e.message}`); }
   await similar.write(OUT, get).catch((e) => console.log(`similar: ${e.message}`));   // cheap: redone every run
   if (args.includes('years')) await fillYears().catch((e) => console.log(`years: ${e.message}`));
   const months = fs.readdirSync(path.join(OUT, 'charts')).filter((f) => /^\d{4}-\d{2}\.json$/.test(f)).map((f) => f.slice(0, 7)).sort().reverse();

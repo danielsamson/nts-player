@@ -303,11 +303,11 @@ let desktopSig = '';
 let nowSaveSource = '';
 
 // Start an archive episode (stops live radio)
-function playArchive(info, startMs = 0) {
+function playArchive(info, startMs = 0, fraction = null) {
   if (playing) stop();
   source = 'archive';
   setNowArt('');
-  ArchivePlayer.load(info, startMs);
+  ArchivePlayer.load(info, startMs, fraction);
   ArchivePlayer.setVolume(audio.muted ? 0 : audio.volume);
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({

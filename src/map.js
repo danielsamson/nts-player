@@ -483,14 +483,19 @@ const NtsMap = (() => {
     const label = btn?.textContent;
     if (btn) btn.textContent = 'Finding them…';
     const plays = await Archive.artistPlays(A(ai)[0]).catch(() => new Map());
+    // the shows that play them most first, newest play first; older episodes without audio are passed over
     const mine = A(ai)[6].map((i) => S(i)[0]);
-    const pick = mine.map((sl) => [sl, plays.get(sl)?.[0]]).find(([, p]) => p) || [...plays].map(([sl, l]) => [sl, l[0]])[0];
-    if (pick?.[1]) {
-      await Archive.playTrackIn(pick[0], pick[1].episode, { uid: pick[1].uid, title: pick[1].track });
-      const i = nowIndex?.get(pick[0]);
-      status(`Playing ${pick[1].track} on ${data.info?.[pick[0]]?.[0] || pick[0]}`);
+    const order = [...mine.filter((sl) => plays.has(sl)), ...[...plays.keys()].filter((sl) => !mine.includes(sl))]
+      .flatMap((sl) => plays.get(sl).slice(0, 2).map((p) => [sl, p]));
+    let played = null;
+    for (const [sl, p] of order.slice(0, 8)) {
+      if (await Archive.playTrackIn(sl, p.episode, { uid: p.uid, title: p.track, quiet: true })) { played = [sl, p]; break; }
+    }
+    if (played) {
+      const i = nowIndex?.get(played[0]);
+      status(`Playing ${played[1].track} on ${data.info?.[played[0]]?.[0] || played[0]}`);
       if (i != null) { nowShow = i; dirty = true; }
-    } else status(`Couldn’t find an episode with ${A(ai)[0]} in it`);
+    } else status(order.length ? `The episodes with ${A(ai)[0]} in them aren’t back online on NTS yet` : `Couldn’t find an episode with ${A(ai)[0]} in it`);
     if (btn?.isConnected) btn.textContent = label;
   }
   const status = (text) => { const st = box?.querySelector('.ntsmap__found'); if (st) st.textContent = text; };

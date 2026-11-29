@@ -1562,10 +1562,10 @@ const Archive = (() => {
     },
     // Play an episode from a position (seconds)
     // fraction: with no time (offsetSec 0), how far through to start, e.g. from the track's place in the list
-    async playFrom(show, episode, offsetSec = 0, fraction = null) {
+    async playFrom(show, episode, offsetSec = 0, fraction = null, quiet = false) {
       try {
         const { info } = await fetchEpisode(show, episode);
-        if (!info.url) { PlayLog.add('no audio for', show + '/' + episode); showSnack('This episode isn’t available to stream'); return false; }
+        if (!info.url) { PlayLog.add('no audio yet (older episode, coming soon on NTS):', show + '/' + episode); if (!quiet) showSnack('This older episode isn’t back online on NTS yet'); return false; }
         if (ArchivePlayer.isLoaded(show, episode)) {
           PlayLog.add('already loaded: seeking', show + '/' + episode);
           switchToArchive();
@@ -1626,14 +1626,15 @@ const Archive = (() => {
       };
     })(),
     // Play an episode from the point a track was played in it (by its uid, else its title)
-    async playTrackIn(show, episode, { uid, title } = {}) {
+    async playTrackIn(show, episode, { uid, title, quiet } = {}) {
+      if (!(await fetchEpisode(show, episode).catch(() => null))?.info?.url) { PlayLog.add('skipped, no audio yet:', show + '/' + episode); if (!quiet) showSnack('This older episode isn’t back online on NTS yet'); return false; }
       const tl = (await api(`/api/v2/shows/${show}/episodes/${episode}/tracklist`).catch(() => null))?.results || [];
       const t = tl.find((r) => uid && r.uid === uid) || tl.find((r) => title && Chart.norm(r.title) === Chart.norm(title));
       const off = t ? (t.offset ?? t.offset_estimate) : null;
       // no time in the tracklist: guess from where it sits in the list (track 12 of 20 ≈ 58% in)
       const frac = t && tl.length > 1 ? (tl.indexOf(t) + 0.5) / tl.length : null;
       PlayLog.add('track in tracklist:', t ? `#${tl.indexOf(t) + 1} of ${tl.length}` : `not found (${tl.length} tracks)`, Number.isFinite(off) ? `time ${off}s` : 'no time');
-      return this.playFrom(show, episode, Number.isFinite(off) ? off : 0, Number.isFinite(off) ? null : frac);
+      return this.playFrom(show, episode, Number.isFinite(off) ? off : 0, Number.isFinite(off) ? null : frac, quiet);
     },
     // Play a track from an episode that played it (NTS track search)
     // a different episode each time you ask (not the one playing), from where it was played in it.

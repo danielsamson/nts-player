@@ -2,9 +2,8 @@
 // drives SoundCloud's official embed player (kept out of sight) through its
 // Widget API, and the app shows its own NTS-styled controls on top.
 // https://developers.soundcloud.com/docs/api/html5-widget
-// Episodes from before about 2019 aren't on SoundCloud; NTS has them on Mixcloud
-// (url "mixcloud:/NTSRadio/<episode>/"), played the same way through Mixcloud's widget.
-// https://www.mixcloud.com/developers/widget/
+// Older episodes aren't on SoundCloud; NTS has them on Mixcloud (url
+// "mixcloud:/NTSRadio/<episode>/"), played by Mixcloud's player in a hidden window (mixcloud.js).
 
 // Playback log: each step from picking an episode to hearing it, for when something doesn't play.
 // Ctrl/Cmd+Shift+L copies it; with `npm run debug` it's also in the developer console.
@@ -133,64 +132,39 @@ const ArchivePlayer = (() => {
     });
   }
 
-  // ---- Mixcloud: one hidden widget per episode (it has no load() that keeps our events) ----
+  // ---- Mixcloud: its player page runs in a hidden window of its own (mixcloud.js in the main
+  // process), since its embedded player won't answer a page that isn't a website ----
   const isMix = (url) => /^mixcloud:/.test(url || '');
-  let mix = null;            // { iframe, w } while a Mixcloud episode is the one loaded
+  let mix = null;            // { key } while a Mixcloud episode is the one loaded
+  const M = () => window.nts?.mix;
   function mixStop() {
     if (!mix) return;
-    try { mix.w?.pause(); } catch {}
-    mix.iframe.remove();
     mix = null;
+    M()?.stop();
   }
+  let mixWatch = null;
+  M()?.onState((s) => {
+    if (!mix) return;
+    if (s.error) {
+      PlayLog.add('mixcloud: failed:', s.error, mix.key);
+      Object.assign(state, { playing: false, loading: false, error: `An older episode (on Mixcloud): ${s.error}` });
+      emit(); return;
+    }
+    if (s.playing && !state.playing) PlayLog.add('mixcloud: playing', mix.key, `at ${Math.round(s.position / 1000)}s of ${Math.round(s.duration / 1000)}s`);
+    if (s.ended) { Object.assign(state, { playing: false, finished: true, position: state.duration }); emit(); return; }
+    Object.assign(state, { playing: !!s.playing, loading: !s.playing && !s.duration, position: s.position, duration: s.duration || state.duration, error: null });
+    emit();
+  });
   function mixLoad(episode, startMs, fraction) {
     try { widget?.pause(); } catch {}
-    mixStop();
     primed = null; loadedAt = Date.now(); seekTarget = null; guardTarget = null; pendingSeek = null;
     Object.assign(state, { finished: false, episode, playing: false, loading: true, position: startMs, duration: 0, error: null });
     emit();
-    if (typeof Mixcloud === 'undefined') { PlayLog.add('mixcloud: widget script missing'); Object.assign(state, { loading: false, error: 'An older episode (on Mixcloud): Mixcloud’s player didn’t load.' }); emit(); return; }
+    if (!M()) { Object.assign(state, { loading: false, error: 'An older episode (on Mixcloud): this version can’t play those.' }); emit(); return; }
     const key = episode.url.replace(/^mixcloud:/, '');
-    const f = document.createElement('iframe');
-    f.className = 'sc-frame';
-    f.title = 'Mixcloud player';
-    f.allow = 'autoplay; encrypted-media';
-    f.src = `https://player-widget.mixcloud.com/?${new URLSearchParams({ feed: key, hide_cover: '1', mini: '1', hide_artwork: '1', autoplay: '1' })}`;
-    f.addEventListener('load', () => PlayLog.add('mixcloud: player page loaded (waiting for it to answer)'));
-    document.body.appendChild(f);
-    const w = Mixcloud.PlayerWidget(f);
-    const me = { iframe: f, w };
-    mix = me;
-    let jumped = !(startMs > 0) && !(fraction > 0);
-    PlayLog.add('mixcloud: loading', key);
-    const failed = setTimeout(() => { if (mix === me && !state.playing && state.loading) { PlayLog.add('mixcloud: nothing after 30s (player never started)', key); Object.assign(state, { loading: false, error: 'An older episode (on Mixcloud): Mixcloud didn’t start it.' }); emit(); } }, 30000);
-    w.ready.then(() => {
-      PlayLog.add('mixcloud: player ready');
-      if (mix !== me) return;
-      if (typeof w.setVolume === 'function') w.setVolume(volume);
-      w.events.play.on(async () => {
-        if (mix !== me) return;
-        if (!state.playing) PlayLog.add('mixcloud: playing', key);
-        clearTimeout(failed);
-        Object.assign(state, { playing: true, loading: false, error: null });
-        if (!state.duration) state.duration = Math.round((await w.getDuration().catch(() => 0)) * 1000);
-        if (!jumped) {
-          jumped = true;
-          const target = startMs > 0 ? startMs / 1000 : fraction > 0 && state.duration ? (state.duration / 1000) * fraction : 0;
-          if (target > 0) w.seek(target).catch(() => {});
-        }
-        emit();
-      });
-      w.events.pause.on(() => { if (mix === me) { state.playing = false; emit(); } });
-      w.events.ended.on(() => { if (mix === me) { Object.assign(state, { playing: false, finished: true, position: state.duration }); emit(); } });
-      w.events.error.on((e) => { PlayLog.add('mixcloud: ERROR', key, e); if (mix === me) { Object.assign(state, { playing: false, loading: false, error: 'An older episode (on Mixcloud): Mixcloud couldn’t play it.' }); emit(); } });
-      w.events.progress.on((pos, dur) => {
-        if (mix !== me) return;
-        state.position = Math.round(pos * 1000);
-        if (dur) state.duration = Math.round(dur * 1000);
-        emit();
-      });
-      w.play();
-    }).catch(() => {});
+    mix = { key };
+    PlayLog.add('mixcloud: loading', key, '(in a hidden window)');
+    M().load({ key, start: startMs > 0 ? startMs / 1000 : 0, fraction: !(startMs > 0) && fraction > 0 ? fraction : 0, volume });
   }
 
   // Load an episode and start playing, optionally from a position in ms
@@ -307,19 +281,19 @@ const ArchivePlayer = (() => {
     load,
     prime,
     preload,
-    play: () => (primed ? startPrimed() : mix ? mix.w.play() : widget?.play()),
-    pause: () => (mix ? mix.w.pause() : widget?.pause()),
-    toggle: () => (primed ? startPrimed() : mix ? (state.playing ? mix.w.pause() : mix.w.play()) : state.playing ? widget?.pause() : widget?.play()),
+    play: () => (primed ? startPrimed() : mix ? M().play() : widget?.play()),
+    pause: () => (mix ? M().pause() : widget?.pause()),
+    toggle: () => (primed ? startPrimed() : mix ? (state.playing ? M().pause() : M().play()) : state.playing ? widget?.pause() : widget?.play()),
     seek: (ms) => {
       if (primed) { primed.startMs = ms; state.position = ms; emit(); return; }
-      if (mix) { state.position = ms; mix.w.seek(ms / 1000).catch(() => {}); if (!state.playing) mix.w.play(); emit(); return; }
+      if (mix) { state.position = ms; M().seek(ms / 1000); if (!state.playing) M().play(); emit(); return; }
       if (!widget) return;
       state.position = ms;
       startSeek(ms);
       if (!state.playing) widget.play();
       emit();
     },
-    setVolume: (v) => { volume = v; widget?.setVolume(level()); if (mix && typeof mix.w.setVolume === 'function') mix.w.setVolume(v); },
+    setVolume: (v) => { volume = v; widget?.setVolume(level()); if (mix) M().volume(v); },
     isLoaded: (show, episode) => state.episode?.show === show && state.episode?.episode === episode
   };
 })();

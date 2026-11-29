@@ -4,6 +4,16 @@ contextBridge.exposeInMainWorld('nts', {
   api: (path) => ipcRenderer.invoke('nts:api', path),
   chart: (name) => ipcRenderer.invoke('charts:get', name),
   logPlay: (line) => ipcRenderer.send('log:play', String(line)),
+  // older episodes, played by Mixcloud's player in a hidden window (mixcloud.js)
+  mix: {
+    load: (a) => ipcRenderer.invoke('mix:load', a),
+    play: () => ipcRenderer.invoke('mix:play'),
+    pause: () => ipcRenderer.invoke('mix:pause'),
+    seek: (sec) => ipcRenderer.invoke('mix:seek', sec),
+    volume: (v) => ipcRenderer.invoke('mix:volume', v),
+    stop: () => ipcRenderer.invoke('mix:stop'),
+    onState: (cb) => ipcRenderer.on('mix:state', (_e, s) => cb(s))
+  },
   copy: (text) => ipcRenderer.invoke('clipboard:write', text),
   focus: () => ipcRenderer.invoke('win:focus'),
   setWide: (wide) => ipcRenderer.invoke('win:set-wide', wide),

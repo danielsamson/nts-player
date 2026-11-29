@@ -319,6 +319,7 @@ app.whenReady().then(() => {
   });
   createWindow();
   desktop.init(win, ipcMain);
+  require('./mixcloud').init(ipcMain, win);     // older episodes: Mixcloud's player in a hidden window
 });
 // macOS: clicking the dock icon brings the window back
 app.on('activate', () => { if (win) { win.show(); win.focus(); } });

@@ -30,7 +30,6 @@
       "account.js",
       "live-tracks.js",
       "desktop.js",
-      "mixcloud.js",
       "src/**/*",
       "build/icon.png",
       "build/thumb-*.png"

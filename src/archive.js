@@ -639,7 +639,7 @@ const Archive = (() => {
         playFrom.textContent = 'Loading…';
         try {
           const { info: ep } = await fetchEpisode(o.show, o.episode);
-          if (!ep.url) { playFrom.textContent = 'Not available to stream'; playFrom.disabled = true; return; }
+          if (!ep.url) { playFrom.textContent = 'Coming soon: not back online on NTS yet'; playFrom.disabled = true; return; }
           playArchive(ep, o.offset * 1000);
         } catch { showSnack('Couldn’t load the episode'); }
         playFrom.textContent = label;
@@ -1304,8 +1304,10 @@ const Archive = (() => {
       api(`/api/v2/shows/${show}/episodes/${episode}/tracklist`).catch(() => ({ results: [] }))
     ]);
     const info = {
-      // SoundCloud where NTS has it there; older episodes are on NTS's Mixcloud, under the same name
-      show, episode, url: soundcloudUrl(ep) || (ep.episode_alias ? `mixcloud:/NTSRadio/${ep.episode_alias}/` : ''), title: ep.name, img: pick(ep.media),
+      // older episodes have no audio yet: NTS is putting its archive back online ("Coming soon" on
+      // nts.live). They were on NTS's Mixcloud, under the same name, so the page offers a link there
+      show, episode, url: soundcloudUrl(ep), older: !soundcloudUrl(ep) && ep.episode_alias ? `https://www.mixcloud.com/NTSRadio/${ep.episode_alias}/` : '',
+      title: ep.name, img: pick(ep.media),
       date: ep.broadcast ? fmtDate(ep.broadcast) : '', location: ep.location_long || '',
       tracks: tl.results || []
     };
@@ -1341,7 +1343,7 @@ const Archive = (() => {
         const resume = loaded ? s.position : History.resumeAt(show, episode);
         playBtn.disabled = !url;
         playBtn.classList.toggle('episode-play--active', loaded && s.playing);
-        playBtn.textContent = !url ? 'Not available to stream'
+        playBtn.textContent = !url ? 'Coming soon'
           : loaded && s.error ? 'Try again'
           : loaded && s.loading ? 'Loading…'
           : loaded && s.playing ? 'Pause episode'
@@ -1349,16 +1351,15 @@ const Archive = (() => {
         startOver.hidden = !url || (loaded && s.playing) || !(resume > 1000);
         // what can't play, and why
         why.hidden = !(loaded && s.error) && !(!url);
-        why.textContent = !url ? 'NTS has no audio for this episode.' : loaded && s.error ? s.error : '';
+        why.textContent = !url ? 'NTS hasn’t put this older episode back online yet (nts.live says “coming soon”).' : loaded && s.error ? s.error : '';
       };
       const why = el('p', 'episode-why'); why.hidden = true;
-      // older episodes play from NTS's Mixcloud (before NTS used SoundCloud)
-      const older = String(url).startsWith('mixcloud:');
+      // older episodes: no audio on NTS yet; it was on NTS's Mixcloud, which may still play it
+      const older = !!info.older;
       const mixNote = el('p', 'episode-mixcloud');
       if (older) {
-        mixNote.append('An older episode: it plays from NTS’s Mixcloud. ');
-        const a = el('button', 'episode-mixcloud__link', 'Open on Mixcloud ›');
-        a.addEventListener('click', () => window.nts.openLink({ web: `https://www.mixcloud.com${url.replace(/^mixcloud:/, '')}`, apps: [] }));
+        const a = el('button', 'episode-mixcloud__link', 'Try it on Mixcloud ›');
+        a.addEventListener('click', () => window.nts.openLink({ web: info.older, apps: [] }));
         mixNote.append(a);
       }
       playBtn.addEventListener('click', () => {
@@ -1636,7 +1637,7 @@ const Archive = (() => {
     },
     // Play a track from an episode that played it (NTS track search)
     // a different episode each time you ask (not the one playing), from where it was played in it.
-    // SoundCloud episodes first (the older, Mixcloud ones only if there's nothing else); it says so
+    // Only episodes with audio (older ones aren't back online yet); it says so
     // only once the audio starts, and tries the next episode if one won't play
     async playTrack(t) {
       const info = await TrackInfo.find(t).catch(() => null);
@@ -1652,8 +1653,8 @@ const Archive = (() => {
       pool.sort(() => Math.random() - 0.5);
       // which have SoundCloud audio (episode details are cached, so asking is cheap after the first time)
       const withAudio = await Promise.all(pool.slice(0, 8).map((p) => fetchEpisode(p.show, p.episode).then(({ info: x }) => ({ ...p, url: x.url }), () => ({ ...p, url: '' }))));
-      const order = [...withAudio.filter((p) => p.url && !p.url.startsWith('mixcloud:')), ...withAudio.filter((p) => p.url?.startsWith('mixcloud:'))];
-      PlayLog.add('candidates:', order.map((p) => `${p.episode}${p.url.startsWith('mixcloud:') ? ' (mixcloud)' : ''}`).slice(0, 5).join(', ') || 'none with audio');
+      const order = withAudio.filter((p) => p.url);
+      PlayLog.add('candidates:', order.map((p) => p.episode).slice(0, 5).join(', ') || 'none with audio yet', `(${withAudio.length - order.length} older ones without audio skipped)`);
       for (const p of order.slice(0, 3)) {
         tried.add(p.episode); playedFrom.set(k, tried);
         const ok = await this.playTrackIn(p.show, p.episode, { uid: p.uid, title: t.title });

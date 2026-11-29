@@ -2,8 +2,6 @@
 // drives SoundCloud's official embed player (kept out of sight) through its
 // Widget API, and the app shows its own NTS-styled controls on top.
 // https://developers.soundcloud.com/docs/api/html5-widget
-// Older episodes aren't on SoundCloud; NTS has them on Mixcloud (url
-// "mixcloud:/NTSRadio/<episode>/"), played by Mixcloud's player in a hidden window (mixcloud.js).
 
 // Playback log: each step from picking an episode to hearing it, for when something doesn't play.
 // Ctrl/Cmd+Shift+L copies it; with `npm run debug` it's also in the developer console.
@@ -132,47 +130,10 @@ const ArchivePlayer = (() => {
     });
   }
 
-  // ---- Mixcloud: its player page runs in a hidden window of its own (mixcloud.js in the main
-  // process), since its embedded player won't answer a page that isn't a website ----
-  const isMix = (url) => /^mixcloud:/.test(url || '');
-  let mix = null;            // { key } while a Mixcloud episode is the one loaded
-  const M = () => window.nts?.mix;
-  function mixStop() {
-    if (!mix) return;
-    mix = null;
-    M()?.stop();
-  }
-  let mixWatch = null;
-  M()?.onState((s) => {
-    if (!mix) return;
-    if (s.error) {
-      PlayLog.add('mixcloud: failed:', s.error, mix.key);
-      Object.assign(state, { playing: false, loading: false, error: `An older episode (on Mixcloud): ${s.error}` });
-      emit(); return;
-    }
-    if (s.playing && !state.playing) PlayLog.add('mixcloud: playing', mix.key, `at ${Math.round(s.position / 1000)}s of ${Math.round(s.duration / 1000)}s`);
-    if (s.ended) { Object.assign(state, { playing: false, finished: true, position: state.duration }); emit(); return; }
-    Object.assign(state, { playing: !!s.playing, loading: !s.playing && !s.duration, position: s.position, duration: s.duration || state.duration, error: null });
-    emit();
-  });
-  function mixLoad(episode, startMs, fraction) {
-    try { widget?.pause(); } catch {}
-    primed = null; loadedAt = Date.now(); seekTarget = null; guardTarget = null; pendingSeek = null;
-    Object.assign(state, { finished: false, episode, playing: false, loading: true, position: startMs, duration: 0, error: null });
-    emit();
-    if (!M()) { Object.assign(state, { loading: false, error: 'An older episode (on Mixcloud): this version can’t play those.' }); emit(); return; }
-    const key = episode.url.replace(/^mixcloud:/, '');
-    mix = { key };
-    PlayLog.add('mixcloud: loading', key, '(in a hidden window)');
-    M().load({ key, start: startMs > 0 ? startMs / 1000 : 0, fraction: !(startMs > 0) && fraction > 0 ? fraction : 0, volume });
-  }
-
   // Load an episode and start playing, optionally from a position in ms
   // fraction: when there's no time, how far through to start (it waits for the length)
   function load(episode, startMs = 0, fraction = null) {
-    PlayLog.add('load', episode.show + '/' + episode.episode, isMix(episode.url) ? 'via Mixcloud' : 'via SoundCloud', startMs > 0 ? `at ${Math.round(startMs / 1000)}s` : fraction ? `at ${Math.round(fraction * 100)}% (no time in tracklist)` : 'from the start');
-    if (isMix(episode.url)) { mixLoad(episode, startMs, fraction); return; }
-    mixStop();
+    PlayLog.add('load', episode.show + '/' + episode.episode, startMs > 0 ? `at ${Math.round(startMs / 1000)}s` : fraction ? `at ${Math.round(fraction * 100)}% (no time in tracklist)` : 'from the start');
     pendingFraction = !(startMs > 0) && fraction > 0 && fraction < 1 ? fraction : null;
     if (standby?.ready && standby.url === episode.url) { swapIn(episode, startMs); return; }
     if (standby?.url === episode.url) { try { standby.widget.pause(); } catch {} standby.url = null; }   // not warm yet: load it here instead
@@ -223,7 +184,7 @@ const ArchivePlayer = (() => {
     return f;
   }
   function preload(episode, startMs = 0) {
-    if (!episode?.url || isMix(episode.url) || typeof SC === 'undefined') return;
+    if (!episode?.url || typeof SC === 'undefined') return;
     if (state.episode?.url === episode.url) return;                       // already the one playing
     if (standby?.url === episode.url && Math.abs((standby.startMs || 0) - startMs) < 4000) return;
     const sb = standby && standby.widget ? standby : { iframe: null, widget: null };
@@ -281,19 +242,18 @@ const ArchivePlayer = (() => {
     load,
     prime,
     preload,
-    play: () => (primed ? startPrimed() : mix ? M().play() : widget?.play()),
-    pause: () => (mix ? M().pause() : widget?.pause()),
-    toggle: () => (primed ? startPrimed() : mix ? (state.playing ? M().pause() : M().play()) : state.playing ? widget?.pause() : widget?.play()),
+    play: () => (primed ? startPrimed() : widget?.play()),
+    pause: () => widget?.pause(),
+    toggle: () => (primed ? startPrimed() : state.playing ? widget?.pause() : widget?.play()),
     seek: (ms) => {
       if (primed) { primed.startMs = ms; state.position = ms; emit(); return; }
-      if (mix) { state.position = ms; M().seek(ms / 1000); if (!state.playing) M().play(); emit(); return; }
       if (!widget) return;
       state.position = ms;
       startSeek(ms);
       if (!state.playing) widget.play();
       emit();
     },
-    setVolume: (v) => { volume = v; widget?.setVolume(level()); if (mix) M().volume(v); },
+    setVolume: (v) => { volume = v; widget?.setVolume(level()); },
     isLoaded: (show, episode) => state.episode?.show === show && state.episode?.episode === episode
   };
 })();

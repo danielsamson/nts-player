@@ -74,7 +74,9 @@ function createWindow() {
         { label: 'Previous track', accelerator: 'Command+Alt+Left', registerAccelerator: false, click: cmd('prev') },
         { type: 'separator' },
         { label: 'Listen to NTS 1', click: cmd('channel1') },
-        { label: 'Listen to NTS 2', click: cmd('channel2') }
+        { label: 'Listen to NTS 2', click: cmd('channel2') },
+        { type: 'separator' },
+        { label: 'Copy playback log', accelerator: 'Command+Shift+L', click: cmd('copylog') }
       ] },
       { role: 'windowMenu' }
     ]));
@@ -214,6 +216,10 @@ ipcMain.handle('art:lookup', (_e, track, priority) => getArt(track && {
 // Open a link in the music app if it's installed (Spotify, Deezer, Apple Music),
 // otherwise on the web. Windows/macOS tell us whether something handles the scheme.
 const APP_SCHEMES = new Set(['spotify', 'deezer', 'music', 'musics', 'itmss']);
+// npm run debug: the playback log in the terminal too, beside [my-nts]
+const DEBUG = process.argv.includes('--nts-debug');
+ipcMain.on('log:play', (_e, line) => { if (DEBUG && typeof line === 'string') console.log('[play]', line.slice(0, 500)); });
+
 ipcMain.handle('open:link', async (_e, { web, apps } = {}) => {
   for (const u of Array.isArray(apps) ? apps.slice(0, 4) : []) {
     const scheme = typeof u === 'string' ? u.split(':')[0].toLowerCase() : '';

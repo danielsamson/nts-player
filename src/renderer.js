@@ -1243,6 +1243,7 @@ window.nts.desktop?.onCommand((c) => {
   else if (c === 'save') NowSave.toggle();
   else if (c === 'next' || c === 'prev') { if (archive) Archive.skipTrack(c === 'next' ? 1 : -1); else setChannel(channel ? 0 : 1); }
   else if (c === 'channel1' || c === 'channel2') { setChannel(c === 'channel1' ? 0 : 1); if (!playing) play(); }
+  else if (c === 'copylog') copyPlayLog();
 });
 
 // A live track can only be saved from an episode page: the live show's own (once NTS
@@ -1271,13 +1272,13 @@ async function findLiveSaveTarget(t) {
 // Now playing › On the map: opens on the artist you're hearing (else the show)
 $('stageMap').addEventListener('click', (e) => { e.stopPropagation(); NtsMap.open({ now: true }); });
 
-// Ctrl/Cmd+Shift+L: copy the playback log (to paste into a bug report)
+// Ctrl/Cmd+Shift+L (and Playback › Copy playback log on a Mac): copy the playback log
+function copyPlayLog() {
+  const text = `NTS Player playback log\n${PlayLog.text() || '(nothing yet)'}`;
+  navigator.clipboard.writeText(text).then(() => showSnack('Playback log copied: paste it anywhere'), () => showSnack('Couldn’t copy the log'));
+}
 document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
-    e.preventDefault();
-    const text = `NTS Player playback log\n${PlayLog.text() || '(nothing yet)'}`;
-    navigator.clipboard.writeText(text).then(() => showSnack('Playback log copied'), () => showSnack('Couldn’t copy the log'));
-  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); copyPlayLog(); }
 }, true);
 
 // ---- The bar takes you back to what's playing: the episode and its tracklist, or the live channel ----

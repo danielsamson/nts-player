@@ -3,6 +3,7 @@ contextBridge.exposeInMainWorld('nts', {
   getLive: () => ipcRenderer.invoke('nts:live'),
   api: (path) => ipcRenderer.invoke('nts:api', path),
   chart: (name) => ipcRenderer.invoke('charts:get', name),
+  logPlay: (line) => ipcRenderer.send('log:play', String(line)),
   copy: (text) => ipcRenderer.invoke('clipboard:write', text),
   focus: () => ipcRenderer.invoke('win:focus'),
   setWide: (wide) => ipcRenderer.invoke('win:set-wide', wide),

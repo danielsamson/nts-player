@@ -16,6 +16,7 @@ const PlayLog = (() => {
       lines.push(line);
       if (lines.length > 300) lines.shift();
       console.info('[play]', ...m);
+      try { window.nts?.logPlay?.(line); } catch {}      // the terminal too, with npm run debug
     },
     text: () => lines.join('\n')
   };
@@ -154,6 +155,7 @@ const ArchivePlayer = (() => {
     f.title = 'Mixcloud player';
     f.allow = 'autoplay; encrypted-media';
     f.src = `https://player-widget.mixcloud.com/?${new URLSearchParams({ feed: key, hide_cover: '1', mini: '1', hide_artwork: '1', autoplay: '1' })}`;
+    f.addEventListener('load', () => PlayLog.add('mixcloud: player page loaded (waiting for it to answer)'));
     document.body.appendChild(f);
     const w = Mixcloud.PlayerWidget(f);
     const me = { iframe: f, w };

@@ -2514,3 +2514,15 @@ button.ntsmap__step:hover { color: var(--white); text-decoration: underline; }
 .episode-mixcloud { margin: 6px 0 0; font-size: 12px; color: var(--grey-2); }
 .episode-mixcloud__link { background: none; border: 0; padding: 0; color: var(--grey-1); text-decoration: underline; cursor: pointer; font: inherit; }
 .episode-mixcloud__link:hover { color: var(--white); }
+
+/* Home chart: period buttons */
+.chart-tabs { display: flex; gap: 6px; padding: 10px 12px 0; flex-wrap: wrap; }
+.chart-tab[aria-pressed="true"] { background: var(--white); color: var(--black); }
+/* artist page: listen */
+.artist-page__actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.artist-page__actions .artist-page__map { margin-top: 0; }
+.mynts-btn.mynts-btn--main { background: var(--white); color: var(--black); border-color: var(--white); }
+.item { position: relative; }
+.item__hear { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--grey-3); font-size: 11px; background: var(--black); }
+.item__hear:hover, .item__hear:focus-visible { background: var(--white); color: var(--black); outline: none; }
+.artist-page__like .item__text { padding-right: 44px; }

@@ -476,7 +476,12 @@ const Archive = (() => {
     const onMap = el('button', 'mynts-btn artist-page__map', 'On the NTS map');
     onMap.title = 'Where they live on the map: the shows that play them and the artists around them';
     onMap.addEventListener('click', () => NtsMap.open({ artist: x?.name || name }));
-    head.append(onMap);
+    const hear = el('button', 'mynts-btn mynts-btn--main artist-page__hear', '▶ Hear them');
+    hear.title = 'Play a show that played them, from that point in the mix (press again for another)';
+    hear.addEventListener('click', () => Archive.hearArtist(x?.name || name, hear));
+    const acts = el('div', 'artist-page__actions');
+    acts.append(hear, onMap);
+    head.append(acts);
     const span = (ms) => { const f = (m) => monthLabel(m).replace(/^(\w{3})\w*/, '$1'); return ms ? (ms[0] === ms[1] ? f(ms[0]) : `${f(ms[0])} – ${f(ms[1])}`) : ''; };
     if (x) {
       h.textContent = x.name;
@@ -516,7 +521,16 @@ const Archive = (() => {
     where.append(sectionTitle('Where they get played'), box);
     if (x.like.length) {
       const l = el('div', 'items artist-page__like');
-      x.like.forEach(([a, via]) => l.append(row({ title: a, noPic: true, meta: `Both played by ${Similar.list(via.map((s) => Similar.name(res.d, s)))}`, onClick: () => go({ type: 'artist', name: a }) })));
+      x.like.forEach(([a, via]) => {
+        const r = row({ title: a, noPic: true, meta: `Both played by ${Similar.list(via.map((s) => Similar.name(res.d, s)))}`, onClick: () => go({ type: 'artist', name: a }) });
+        const p = el('span', 'item__hear', '▶');
+        p.setAttribute('role', 'button'); p.tabIndex = 0; p.title = `Hear ${a}`;
+        const go2 = (e) => { e.stopPropagation(); Archive.hearArtist(a, p); };
+        p.addEventListener('click', go2);
+        p.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go2(e); } });
+        r.append(p);
+        l.append(r);
+      });
       like.append(sectionTitle(`If you like ${x.name}`), l);
     }
   }
@@ -555,7 +569,8 @@ const Archive = (() => {
       if (!res || !box.isConnected) return;
       const ol = el('ol', 'tracks archive-tracks similar-tracks');
       res.near.forEach(([artist, title, via]) => {
-        const li = trackRow({ artist, title }, { title: 'Open track', onClick: () => go({ type: 'track', artist, title }) });
+        const li = trackRow({ artist, title }, { title: 'Open track', onClick: () => go({ type: 'track', artist, title }), onPlay: () => Archive.playTrack({ artist, title }) });
+        li.querySelector('.track__play').title = 'Play it where a show played it (press again for another)';
         li.querySelector('.track__text').append(el('span', 'chart-row__count', `Both played by ${Similar.list(via.slice(0, 2).map((s) => Similar.name(res.d, s)))}`));
         ol.append(li);
       });
@@ -1100,21 +1115,33 @@ const Archive = (() => {
   // The NTS map: a way into everything above
   function mapCard() {
     const b = el('button', 'year-card map-card');
-    b.innerHTML = '<span class="year-card__kicker">Explore</span><span class="year-card__title">The NTS map</span><span class="year-card__sub">Every show, placed by what it plays. Find the zones, drift between them.</span><span class="year-card__go">Open ›</span>';
+    b.innerHTML = '<span class="year-card__kicker">Every show since 2016</span><span class="year-card__title">The NTS map</span><span class="year-card__sub">Every show, placed by what it plays. Find the zones, drift between them.</span><span class="year-card__go">Open ›</span>';
     b.addEventListener('click', () => NtsMap.open());
     return [b];
   }
+  // Home: the top five, for the last 30 days, this year, or all years
+  let homePeriod = 'recent';
   function chartSection() {
     const box = el('div', 'chart-box');
-    const head = sectionTitle('Most played on NTS', 'See all', () => go({ type: 'chart', period: 'recent' }));
-    const fill = (res) => {
-      if (!res?.rows.length) { box.replaceChildren(el('p', 'archive__empty', 'The chart isn’t available right now.')); return; }
-      box.replaceChildren(el('p', 'chart-box__span', `Last 30 days · ${res.episodes} episodes`), chartList(res, 5), yearLink());
+    const head = sectionTitle('Most played on NTS', 'See all', () => go({ type: 'chart', period: homePeriod }));
+    const tabs = el('div', 'chart-tabs');
+    tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Period');
+    const periods = [['recent', 'Last 30 days'], [String(thisYear), String(thisYear)], ['all', 'All years']];
+    const show = (p) => {
+      homePeriod = p;
+      tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.p === p)));
+      const fill = (res) => {
+        if (homePeriod !== p || !box.isConnected) return;
+        if (!res?.rows.length) { box.replaceChildren(el('p', 'archive__empty', p === 'all' ? 'The all-years chart isn’t ready yet.' : 'The chart isn’t available right now.')); return; }
+        box.replaceChildren(el('p', 'chart-box__span', p === 'all' ? `Every year since ${res.data.years?.[0] || 2016} · ${res.episodes.toLocaleString()} episodes` : `${periodLabel(p)} · ${res.episodes.toLocaleString()} episodes`), chartList(res, 5));
+      };
+      const now = Chart.peek(p);
+      if (now) fill(now); else box.replaceChildren(loader('Loading the chart'));
+      Chart.get(p).then(fill).catch(() => fill(null));
     };
-    const now = Chart.peek('recent');
-    if (now) fill(now); else box.replaceChildren(loader('Loading the chart'));
-    Chart.get('recent').then((res) => { if (box.isConnected) fill(res); });
-    return [head, box];
+    periods.forEach(([p, label]) => { const b = el('button', 'tag chart-tab', label); b.dataset.p = p; b.addEventListener('click', () => show(p)); tabs.append(b); });
+    show(homePeriod);
+    return [head, tabs, box];
   }
   // genre family names from NTS ("house / techno") as chip labels
   const genreLabel = (name) => titleCase(name).replace(/\s*\/\s*/g, ' / ').replace(/\bRhythm & Blues\b|\bR'n'b\b/gi, 'R&B').replace(/\bUk\b/g, 'UK');
@@ -1635,6 +1662,27 @@ const Archive = (() => {
       const frac = t && tl.length > 1 ? (tl.indexOf(t) + 0.5) / tl.length : null;
       PlayLog.add('track in tracklist:', t ? `#${tl.indexOf(t) + 1} of ${tl.length}` : `not found (${tl.length} tracks)`, Number.isFinite(off) ? `time ${off}s` : 'no time');
       return this.playFrom(show, episode, Number.isFinite(off) ? off : 0, Number.isFinite(off) ? null : frac, quiet);
+    },
+    // ▶ Hear them: a show that played this artist, from that moment; each press another one.
+    // Older episodes without audio yet are passed over
+    async hearArtist(name, btn) {
+      const label = btn?.textContent;
+      if (btn) btn.textContent = '…';
+      const plays = await this.artistPlays(name).catch(() => new Map());
+      const all = [...plays].flatMap(([sl, l]) => l.map((p) => [sl, p]));
+      const k = `artist|${Chart.norm(name)}`;
+      const tried = playedFrom.get(k) || new Set();
+      let pool = all.filter(([, p]) => !tried.has(p.episode) && p.episode !== ArchivePlayer.state.episode?.episode);
+      if (!pool.length) { tried.clear(); pool = all; }
+      pool.sort(() => Math.random() - 0.5);
+      let ok = false;
+      for (const [sl, p] of pool.slice(0, 8)) {
+        tried.add(p.episode); playedFrom.set(k, tried);
+        if (await this.playTrackIn(sl, p.episode, { uid: p.uid, title: p.track, quiet: true })) { ok = true; showSnack(`${name}: ${p.track} in ${p.title || sl}${all.length > 1 ? '. Press again for another' : ''}`); break; }
+      }
+      if (!ok) showSnack(all.length ? `The episodes with ${name} in them aren’t back online on NTS yet` : `Couldn’t find an episode with ${name} in it`);
+      if (btn?.isConnected) btn.textContent = label;
+      return ok;
     },
     // Play a track from an episode that played it (NTS track search)
     // a different episode each time you ask (not the one playing), from where it was played in it.

@@ -219,7 +219,7 @@ async function mockAccount() {
     const rows = await win.evaluate(() => [...document.querySelectorAll('.chart-row')].map((r) => r.querySelector('.track__title').textContent + ' / ' + r.querySelector('.chart-row__count').textContent));
     expect(rows[0] === 'Sweetie / 2 shows · 3 episodes' && rows[1].startsWith('See It Thru'), `unexpected chart: ${rows.join(' | ')}`);
     // the year: See It Thru was played by 3 shows across both months, Sweetie by 3 too but fewer episodes
-    await win.click('.chart-year');
+    await win.click('.year-card:not(.map-card)');
     // it opens by playing the year: first the choice of music, then scenes one after another
     await waitFor(() => document.querySelector('.yp-gate'), null, { timeout: 10000, what: 'the play screen' });
     await win.evaluate(() => [...document.querySelectorAll('.yp-btn')].find((b) => /without/i.test(b.textContent)).click());
@@ -244,9 +244,9 @@ async function mockAccount() {
     await waitFor(() => document.querySelectorAll('.tl__col').length === 2, null, { timeout: 10000, what: 'the timeline' });
     await win.keyboard.press('Escape');
     expect(await win.evaluate(() => !document.querySelector('.year')), 'Esc closes the year');
-    expect(await win.evaluate(() => document.activeElement?.classList.contains('chart-year')), 'focus goes back to the button that opened it');
+    expect(await win.evaluate(() => document.activeElement?.classList.contains('year-card')), 'focus goes back to the button that opened it');
     // closed on the timeline, it reopens playing (it used to show the timeline under the Cards tab)
-    await win.click('.chart-year');
+    await win.click('.year-card:not(.map-card)');
     await waitFor(() => document.querySelector('.yp-gate'), null, { timeout: 10000, what: 'the play screen on reopening' });
     expect(await win.evaluate(() => !document.querySelector('.year').classList.contains('is-timeline')), 'reopens playing, not on the timeline');
     await win.evaluate(() => [...document.querySelectorAll('.yp-topbtn')].find((b) => b.textContent === 'Cards').click());

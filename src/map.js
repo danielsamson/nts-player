@@ -63,7 +63,9 @@ const NtsMap = (() => {
   }
   function goArtist(a) {
     at = { zone: A(a)[3], sub: A(a)[4], show: -1, artist: a };
-    fit([[A(a)[1], A(a)[2]], ...A(a)[6].slice(0, 5).map((i) => [S(i)[1], S(i)[2]])], 0.55);   // with the shows that play them
+    // framed with the shows that play them in their own zone (all of them would often be the whole map)
+    const near = A(a)[6].filter((i) => S(i)[3] === A(a)[3]).slice(0, 5);
+    fit([[A(a)[1], A(a)[2]], ...(near.length ? near : A(a)[6].slice(0, 2)).map((i) => [S(i)[1], S(i)[2]])], 0.55);
     render();
   }
   function up() {
@@ -756,12 +758,20 @@ const NtsMap = (() => {
     else if (si >= 0) goShow(si);
     else if (start.artist) { goOverview(); find(start.artist); }
     else if (start.now && nowArtists.length) goArtist(nowArtists[0]);
+    else if (lastPlace && lastPlace.n === data.shows.length) {     // back where you were (this session)
+      at = { ...lastPlace.at };
+      if (at.artist >= data.artists.length) at.artist = -1;
+      view = { ...lastPlace.view };
+      render();
+    }
     else if (nowShow >= 0) goShow(nowShow);
     else goOverview();
     raf = requestAnimationFrame(loop);
   }
+  let lastPlace = null;               // where you were when you closed it: reopening goes back there
   function close() {
     if (!box) return;
+    if (data?.shows) lastPlace = { at: { ...at }, view: { ...(target || view) }, n: data.shows.length };
     cancelAnimationFrame(raf);
     clearInterval(playTimer); playTimer = 0;
     clearInterval(nowTimer); nowTimer = 0;

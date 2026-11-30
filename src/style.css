@@ -2537,3 +2537,6 @@ button.ntsmap__step:hover { color: var(--white); text-decoration: underline; }
 .ntsmap__you[aria-pressed="true"] { background: var(--white); color: #000; }
 .ntsmap__row--mine { background: linear-gradient(90deg, var(--grey-4) var(--mine), transparent var(--mine)); }
 .ntsmap__row--mine.is-never .ntsmap__rowname { color: var(--grey-2); }
+
+.ntsmap__row--ep { grid-template-columns: 24px minmax(0, 1fr); }
+.ntsmap__kind--gap { margin-top: 8px; }

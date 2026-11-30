@@ -185,6 +185,25 @@ const NtsMap = (() => {
       ctx.setLineDash([]);
     }
 
+    // the selected show's episodes, where each one landed; the furthest out are dated
+    if (at.show >= 0 && range?.i === at.show && range.eps.length) {
+      const c = toScreen(range.centre[0], range.centre[1]);
+      ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.arc(c[0], c[1], range.spread * scale(), 0, 7); ctx.stroke();          // its usual range
+      ctx.setLineDash([]);
+      range.eps.forEach((e) => {
+        const p = toScreen(e.x, e.y);
+        const far = e.rank >= 0.8;
+        line(c, p, far ? 0.5 : 0.15);
+        const r = far ? 5 : 3;
+        ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = far ? '#fff' : 'rgba(255,255,255,.6)'; ctx.fillRect(-r, -r, r * 2, r * 2);
+        ctx.restore();
+        if (far || e === hoverEp) showLabel(p[0], p[1] + 14, e.date, e === hoverEp);
+        if (e === hoverEp) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p[0], p[1], 10, 0, 7); ctx.stroke(); }
+      });
+    }
+
     // ■ shows
     const tile = Math.min(56, Math.max(3, 0.009 * s));
     data.shows.forEach(([slug, x, y, zone, sub, w], i) => {
@@ -369,6 +388,47 @@ const NtsMap = (() => {
     return r;
   }
   const h = (text) => el('h3', 'ntsmap__h', text);
+  // "Its range": how far its episodes stray from its usual sound, and the ones that went furthest
+  function rangeBox(i) {
+    const wrap = el('div');
+    wrap.append(h('Its range'), el('p', 'ntsmap__meta', 'Placing its recent episodes by what they played…'));
+    showRange(i).then((r) => {
+      if (at.show !== i || !wrap.isConnected) return;
+      range = { i, ...r };
+      dirty = true;
+      // frame the show with where its episodes went (the far ones are the interesting part)
+      if (r.eps.length >= 4) fit([[S(i)[1], S(i)[2]], ...r.eps.map((e) => [e.x, e.y])], 0.8);
+      wrap.replaceChildren(h('Its range'));
+      if (r.eps.length < 4) { wrap.append(el('p', 'ntsmap__meta', 'Not enough of its recent tracklists match artists on the map to say.')); return; }
+      // how wide it ranges, compared with other shows' (a show's typical stray, in map units)
+      const width = r.spread / 0.03;
+      const verdict = width < 0.6 ? 'Sticks close to its sound' : width < 1.2 ? 'Wanders a little' : width < 2 ? 'Ranges around' : 'Ranges widely';
+      wrap.append(el('p', 'ntsmap__meta', `${verdict}: ${r.eps.length} of its recent episodes, placed by the artists they played. The dotted circle is its usual range; each ◆ an episode, the furthest out dated.`));
+      const far = r.eps.slice().sort((a, b) => b.d - a.d).slice(0, 4);
+      const usual = r.eps.slice().sort((a, b) => a.d - b.d)[0];
+      // unfamiliar names only matter compared with how many it usually brings
+      const avgNew = r.eps.reduce((a, e) => a + e.newShare, 0) / r.eps.length;
+      const newer = (e) => (e.newShare > avgNew + 0.12 ? ' · more names it doesn’t usually play' : '');
+      const way = (e) => (e.towards >= 0 && e.towards !== S(i)[4] ? `, towards ${subName(e.towards)}` : ', but on home ground');
+      far.forEach((e, k) => wrap.append(episodeRow(i, e, `${k === 0 ? 'Furthest out' : `Further out than ${Math.max(1, Math.round(e.rank * 10))} in 10`}${way(e)}${newer(e)}`)));
+      if (usual && !far.includes(usual)) wrap.append(el('p', 'ntsmap__kind ntsmap__kind--gap', 'Most like itself'), episodeRow(i, usual, `Right in the middle of its sound${newer(usual)}`));
+    });
+    return wrap;
+  }
+  function episodeRow(i, e, note) {
+    const r = el('button', 'ntsmap__row ntsmap__row--ep');
+    const t = el('span', 'ntsmap__rowtext');
+    t.append(el('span', 'ntsmap__rowname', e.date || e.name), el('span', 'ntsmap__rownote', note));
+    r.append(el('span', 'ntsmap__playmark', '◆'), t);
+    const p = el('span', 'ntsmap__hear', '▶'); p.setAttribute('role', 'button'); p.tabIndex = 0; p.title = `Play ${e.name}`;
+    p.addEventListener('click', (ev) => { ev.stopPropagation(); Archive.playFrom(S(i)[0], e.alias, 0); });
+    r.append(p);
+    r.title = `${e.name}: open the episode`;
+    r.addEventListener('click', () => { close(); Archive.showEpisode(S(i)[0], e.alias); });
+    r.addEventListener('mouseenter', () => { hoverEp = e; dirty = true; });
+    r.addEventListener('mouseleave', () => { hoverEp = null; dirty = true; });
+    return r;
+  }
   // You: where your listening sits, and where you've never been
   function minePanel() {
     const out = [el('h3', 'ntsmap__h', 'You on the map')];
@@ -440,6 +500,7 @@ const NtsMap = (() => {
       acts.append(button('▶ Play the latest', 'ntsmap__btn ntsmap__btn--main', (e) => playLatest(slug, e.currentTarget)), button('Open show', 'ntsmap__btn', () => { close(); Archive.showShow(slug); }));
       body.push(acts);
       if (i === nowShow) body.push(...nowBox(true));
+      body.push(rangeBox(i));
       if (S(i)[6].length) body.push(h('Plays most'), artistChips(S(i)[6]));
       const near = data.links.filter(([a, b]) => a === i || b === i).map(([a, b]) => (a === i ? b : a)).slice(0, 6);
       if (near.length) { body.push(h('Shows nearby')); near.forEach((j) => body.push(showRow(j))); }
@@ -556,6 +617,61 @@ const NtsMap = (() => {
     const ys = data.years.map((y, k) => { const b = button(String(y), 'ntsmap__year', () => setYear(k)); b.dataset.k = k; return b; });
     bar.replaceChildren(all, ...ys, button('▶ Play the years', 'ntsmap__btn ntsmap__playyears', play));
   }
+
+  // ---- A show's range: its recent episodes placed by what they played, against its usual sound ----
+  // Each episode sits at the middle of the artists it played (those with a place on the map); the
+  // show's usual sound is the middle of its episodes, its range how far they usually stray.
+  const ranges = new Map();          // slug -> Promise<{ eps, centre, spread }>
+  let artistByName = null;
+  function showRange(i) {
+    const slug = S(i)[0];
+    if (ranges.has(slug)) return ranges.get(slug);
+    artistByName ||= new Map(data.artists.map((r, k) => [Chart.norm(r[0]), k]));
+    const p = (async () => {
+      const list = (await window.nts.api(`/api/v2/shows/${slug}/episodes?limit=24`).catch(() => null))?.results || [];
+      const eps = [];
+      let next = 0;
+      await Promise.all([0, 1, 2, 3].map(async () => {
+        while (next < list.length) {
+          const e = list[next++];
+          const tl = (await window.nts.api(`/api/v2/shows/${slug}/episodes/${e.episode_alias}/tracklist`).catch(() => null))?.results || [];
+          const names = new Set(), hits = [];
+          for (const t of tl) for (const a of String(t.artist || '').split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?)\s*/i)) {
+            const k = Chart.norm(a);
+            if (!k) continue;
+            names.add(k);
+            const ai = artistByName.get(k);
+            if (ai != null) hits.push(ai);
+          }
+          if (hits.length < 3) continue;                              // too little to place it
+          const x = hits.reduce((a, k) => a + A(k)[1], 0) / hits.length, y = hits.reduce((a, k) => a + A(k)[2], 0) / hits.length;
+          eps.push({ alias: e.episode_alias, name: e.name, date: e.broadcast ? fmtDay(e.broadcast) : '', x, y, names, placed: hits.length, tracks: tl.length });
+        }
+      }));
+      if (eps.length < 4) return { eps, centre: [S(i)[1], S(i)[2]], spread: 0 };
+      const med = (v) => { const a = v.slice().sort((p, q) => p - q); return a[Math.floor(a.length / 2)]; };
+      const centre = [med(eps.map((e) => e.x)), med(eps.map((e) => e.y))];
+      eps.forEach((e) => { e.d = Math.hypot(e.x - centre[0], e.y - centre[1]); });
+      const spread = med(eps.map((e) => e.d)) || 0.001;
+      const sorted = eps.map((e) => e.d).sort((a, b) => a - b);
+      eps.forEach((e) => {
+        e.rank = sorted.filter((d) => d < e.d).length / Math.max(1, eps.length - 1);     // 0 most usual .. 1 furthest out
+        // artists this show doesn't play in its other episodes
+        const others = new Set(); eps.forEach((o) => { if (o !== e) o.names.forEach((n) => others.add(n)); });
+        e.newShare = e.names.size ? [...e.names].filter((n) => !others.has(n)).length / e.names.size : 0;
+        // which way it went: the neighbourhood of the nearest show to where it landed
+        let best = -1, bd = Infinity;
+        data.shows.forEach((r, k) => { const d2 = (r[1] - e.x) ** 2 + (r[2] - e.y) ** 2; if (d2 < bd) { bd = d2; best = k; } });
+        e.towards = best >= 0 ? S(best)[4] : -1;
+      });
+      return { eps, centre, spread };
+    })().catch(() => ({ eps: [], spread: 0 }));
+    ranges.set(slug, p);
+    return p;
+  }
+  const fmtDay = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  let range = null;                  // the selected show's, once worked out: { i, eps, centre, spread }
+  let hoverEp = null;
 
   // ▶ Hear them: a show that played this artist, from that moment (the most recent such play)
   async function hearArtist(ai, btn) {

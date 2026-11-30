@@ -15,7 +15,47 @@ const NtsMap = (() => {
   let showsIn = { zone: [], sub: [] }, artistsIn = { zone: [], sub: [] };
   let yi = -1, playTimer = 0;
   let nowArtists = [], nowSig = '', nowIndex = null;           // the artist(s) of the track playing, on the map
-  const visited = new Set();                                   // neighbourhoods Drift has taken you to                                // the year you're looking at (-1: all of them)
+  const visited = new Set();                                   // neighbourhoods Drift has taken you to
+  // You: the tracks you've heard (History › Tracks, kept on this computer) laid over the map
+  let mineOn = false, mine = null, mineTop = new Set();           // { artists: Map(ai -> plays), shows: Map(i -> plays), zones: [plays], total }
+  async function loadMine() {
+    const heard = await Heard.list().catch(() => []);
+    if (!data) return;
+    const byName = new Map(data.artists.map((r, i) => [Chart.norm(r[0]), i]));
+    const index = nowIndex || new Map(data.shows.map((r, i) => [r[0], i]));
+    const artists = new Map(), shows = new Map(), zones = data.zones.map(() => 0);
+    for (const h of heard) {
+      let first = null;
+      for (const a of String(h.artist || '').split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?)\s*/i)) {
+        const ai = byName.get(Chart.norm(a));
+        if (ai != null) { artists.set(ai, (artists.get(ai) || 0) + 1); if (first == null) first = ai; }
+      }
+      // which zone it counts for: the show's, or (a show not on the map, or live) the artist's
+      const si = index.get(h.show);
+      if (si != null) { shows.set(si, (shows.get(si) || 0) + 1); zones[S(si)[3]]++; }
+      else if (first != null) zones[A(first)[3]]++;
+    }
+    mine = { artists, shows, zones, total: heard.length };
+    mineTop = new Set([...artists].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([ai]) => ai));
+    dirty = true;
+  }
+  function setMine(on) {
+    mineOn = on;
+    box.querySelector('.ntsmap__you')?.setAttribute('aria-pressed', String(on));
+    if (on && !mine) loadMine().then(() => { if (mineOn) render(); });
+    render();
+  }
+  // somewhere you haven't been: a show still on air in a zone you've never heard
+  async function driftAway(btn) {
+    const never = data.zones.map((_, z) => z).filter((z) => !(mine?.zones[z] > 0));
+    const pool = (never.length ? never : data.zones.map((_, z) => z).sort((a, b) => mine.zones[a] - mine.zones[b]).slice(0, 3))
+      .flatMap((z) => showsIn.zone[z]).filter((i) => data.active?.includes(S(i)[0]) && !mine?.shows.has(i));
+    if (!pool.length) return;
+    const i = pool[Math.floor(Math.random() * pool.length)];
+    goShow(i);
+    status(`Somewhere you haven’t been: ${subName(S(i)[4])}, in ${zoneName(S(i)[3])}`);
+    await playLatest(S(i)[0], btn);
+  }                                // the year you're looking at (-1: all of them)
   // activity in the year you're looking at: episodes for a show, shows for an artist
   const eps = (i) => (yi < 0 ? 1 : data.showYear?.[i]?.[yi] || 0);
   const aShows = (a) => (yi < 0 ? A(a)[5] : data.artistYear?.[a]?.[yi] || 0);
@@ -83,14 +123,24 @@ const NtsMap = (() => {
     if (!field) field = document.createElement('canvas');
     if (field.width !== w || field.height !== h) { field.width = w; field.height = h; fieldKey = ''; }
     const lit = hover?.kind === 'zone' ? hover.i : at.zone;
-    const key = `${view.x.toFixed(4)},${view.y.toFixed(4)},${view.z.toFixed(3)},${w},${h},${lit},${yi},${Math.floor(time / 120)}`;
+    const key = `${view.x.toFixed(4)},${view.y.toFixed(4)},${view.z.toFixed(3)},${w},${h},${lit},${yi},${mineOn && mine ? mine.total : '-'},${Math.floor(time / 120)}`;
     if (key !== fieldKey) {
       fieldKey = key;
       const f = field.getContext('2d');
       f.clearRect(0, 0, w, h);
       const r = Math.max(6, Math.min(60, 0.03 * scale() / 4));
       f.globalCompositeOperation = 'lighter';
-      data.shows.forEach(([, x, y, zone], i) => {
+      // You: the glow is where you've listened (the shows and artists you've heard), not everything
+      if (mineOn && mine) {
+        const blob = (x, y, a, rr) => {
+          const [sx, sy] = toScreen(x, y);
+          const g = f.createRadialGradient(sx / 4, sy / 4, 0, sx / 4, sy / 4, rr);
+          g.addColorStop(0, `rgba(255,255,255,${a})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+          f.fillStyle = g; f.fillRect(sx / 4 - rr, sy / 4 - rr, rr * 2, rr * 2);
+        };
+        mine.shows.forEach((n, i) => blob(S(i)[1], S(i)[2], Math.min(0.5, 0.12 + n * 0.04), r * 2.2));
+        mine.artists.forEach((n, ai) => blob(A(ai)[1], A(ai)[2], Math.min(0.35, 0.08 + n * 0.03), r * 1.6));
+      } else data.shows.forEach(([, x, y, zone], i) => {
         const e = eps(i);
         if (!e) return;
         const [sx, sy] = toScreen(x, y);
@@ -140,8 +190,9 @@ const NtsMap = (() => {
     data.shows.forEach(([slug, x, y, zone, sub, w], i) => {
       const [sx, sy] = toScreen(x, y);
       if (sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) return;
-      const strong = i === at.show || i === hs || sel.has(i) || i === nowShow;
-      const off = !eps(i);                                   // not on air that year
+      const heard = mineOn && mine?.shows.has(i);
+      const strong = i === at.show || i === hs || sel.has(i) || i === nowShow || heard;
+      const off = !eps(i) || (mineOn && !heard);             // not on air that year / not one you've heard
       const dim = !strong && (off || !inFocus(zone, sub));
       const size = tile >= 20 ? tile : Math.max(3, Math.min(tile, 2.5 + w / 3));
       ctx.globalAlpha = dim ? (off ? 0.07 : 0.18) : 1;
@@ -155,7 +206,10 @@ const NtsMap = (() => {
     // ○ artists: the ones that define where you are; more as you get closer
     const close2 = L >= 2 || view.z > 5;
     data.artists.forEach(([name, x, y, zone, sub, n], ai) => {
-      const strong = ai === at.artist || ai === ha || selA.has(ai);
+      const heardA = mineOn && mine?.artists.has(ai);
+      // You: the artists you've heard, all of them at the top (your most heard first if they crowd)
+      const strong = ai === at.artist || ai === ha || selA.has(ai) || (heardA && (L >= 1 ? inFocus(zone, sub) : mineTop.has(ai)));
+      if (mineOn && !strong) return;                          // You: only the artists you've heard
       if (!strong) {
         if (!(L >= 1 || view.z > 2.2) || !inFocus(zone, sub) || !aShows(ai)) return;
         const rank = ranked(close2 ? artistsIn.sub[sub] : artistsIn.zone[zone]).indexOf(ai);
@@ -315,6 +369,28 @@ const NtsMap = (() => {
     return r;
   }
   const h = (text) => el('h3', 'ntsmap__h', text);
+  // You: where your listening sits, and where you've never been
+  function minePanel() {
+    const out = [el('h3', 'ntsmap__h', 'You on the map')];
+    if (!mine) { out.push(el('p', 'ntsmap__meta', 'Reading the tracks you’ve heard…')); return out; }
+    if (!mine.total) { out.push(el('p', 'ntsmap__meta', 'Tracks you hear (30 seconds or more) collect in History › Tracks, on this computer only. Listen a while and they’ll show up here.')); return out; }
+    const onMap = [...mine.zones].reduce((a, b) => a + b, 0);
+    out.push(el('p', 'ntsmap__meta', `${mine.total.toLocaleString()} tracks heard, by ${mine.artists.size.toLocaleString()} artists on the map, on ${mine.shows.size} shows. Lit up: the shows and artists you’ve heard.`));
+    const order = data.zones.map((z, zi) => [zi, mine.zones[zi]]).sort((a, b) => b[1] - a[1]);
+    const max = Math.max(1, ...order.map(([, n]) => n));
+    order.forEach(([zi, n]) => {
+      const r = areaRow(zoneName(zi), n ? `${Math.round((100 * n) / Math.max(1, onMap))}% of your listening` : 'Never been', () => goZone(zi), { kind: 'zone', i: zi });
+      r.style.setProperty('--mine', `${Math.round((100 * n) / max)}%`);
+      r.classList.add('ntsmap__row--mine');
+      if (!n) r.classList.add('is-never');
+      out.push(r);
+    });
+    const away = button('Somewhere you haven’t been ›', 'ntsmap__btn ntsmap__btn--main', (e) => driftAway(e.currentTarget));
+    away.title = 'A show still on air in a zone you’ve never heard, playing';
+    out.push(el('div', 'ntsmap__actions'));
+    out[out.length - 1].append(away);
+    return out;
+  }
   // "Now: artist – title": where the artist lives, and what's next door
   function nowBox(onShow) {
     if (nowShow < 0 && !nowArtists.length) return [];
@@ -433,6 +509,7 @@ const NtsMap = (() => {
           ? `${data.shows.length} shows from ${span} in ${data.zones.length} zones, grouped by what they play. ■ is a show, ○ an artist. Step into a zone, or find an artist you like.`
           : `${activeIn(data.shows.map((_, i) => i))} of the ${data.shows.length} shows were on air. The zones stay put; what lights up is who was playing that year.`));
       body.push(...nowBox());
+      if (mineOn) { body.push(...minePanel()); panel.replaceChildren(...body); panel.scrollTop = 0; return; }
       body.push(h('Zones'));
       data.zones.map((z, zi) => [z, zi]).sort((p, q) => activeIn(showsIn.zone[q[1]]) - activeIn(showsIn.zone[p[1]]))
         .forEach(([z, zi]) => body.push(areaRow(z[4], yi < 0 ? (z[5] || artistsIn.zone[zi].slice(0, 3).map((a) => A(a)[0]).join(', ')) : `${yearCount(showsIn.zone[zi])} · ${ranked(artistsIn.zone[zi]).slice(0, 3).map((a) => A(a)[0]).join(', ')}`, () => goZone(zi), { kind: 'zone', i: zi })));
@@ -715,6 +792,7 @@ const NtsMap = (() => {
     box.innerHTML = `<div class="ntsmap__top">
         <nav class="ntsmap__trail" aria-label="Where you are"></nav>
         <form class="ntsmap__find"><input type="search" placeholder="Find an artist or show" aria-label="Find an artist or show" spellcheck="false"></form>
+        <button class="ntsmap__btn ntsmap__you" aria-pressed="false" title="Your listening on the map: the shows and artists you’ve heard (kept on this computer)">You</button>
         <button class="ntsmap__btn ntsmap__drift" title="Next door: a neighbourhood next to here you haven’t been to, playing">Drift</button>
         <button class="ntsmap__btn ntsmap__up" title="Out one level (Esc)">↑ Out</button>
         <button class="ntsmap__close" aria-label="Close">×</button>
@@ -730,6 +808,7 @@ const NtsMap = (() => {
     box.querySelector('.ntsmap__close').addEventListener('click', close);
     box.querySelector('.ntsmap__up').addEventListener('click', up);
     box.querySelector('.ntsmap__drift').addEventListener('click', (e) => data && drift(e.currentTarget));
+    box.querySelector('.ntsmap__you').addEventListener('click', () => data && setMine(!mineOn));
     box.querySelector('.ntsmap__find').addEventListener('submit', (e) => { e.preventDefault(); find(e.target.querySelector('input').value); });
     panel.append(el('p', 'ntsmap__meta', 'Loading the map…'));
     data = await window.nts.chart('map').catch(() => null);
@@ -744,6 +823,8 @@ const NtsMap = (() => {
     follows = new Set((typeof Following !== 'undefined' ? Following.all() : []).map((s) => index.get(s)).filter((i) => i != null));
     nowIndex = index;
     nowSig = '';
+    mine = null; mineOn = false;
+    offHeard = Heard.onAdd(() => { if (mine) loadMine().then(() => { if (mineOn) render(); }); });   // new tracks heard while it's open
     markNow();
     nowTimer = setInterval(markNow, 2000);               // follows the track changes while open
     yi = -1;
@@ -758,6 +839,7 @@ const NtsMap = (() => {
     else if (si >= 0) goShow(si);
     else if (start.artist) { goOverview(); find(start.artist); }
     else if (start.now && nowArtists.length) goArtist(nowArtists[0]);
+    else if (start.mine) { goOverview(); setMine(true); }
     else if (lastPlace && lastPlace.n === data.shows.length) {     // back where you were (this session)
       at = { ...lastPlace.at };
       if (at.artist >= data.artists.length) at.artist = -1;
@@ -768,13 +850,15 @@ const NtsMap = (() => {
     else goOverview();
     raf = requestAnimationFrame(loop);
   }
-  let lastPlace = null;               // where you were when you closed it: reopening goes back there
+  let lastPlace = null;
+  let offHeard = null;               // where you were when you closed it: reopening goes back there
   function close() {
     if (!box) return;
     if (data?.shows) lastPlace = { at: { ...at }, view: { ...(target || view) }, n: data.shows.length };
     cancelAnimationFrame(raf);
     clearInterval(playTimer); playTimer = 0;
     clearInterval(nowTimer); nowTimer = 0;
+    offHeard?.(); offHeard = null;
     document.removeEventListener('keydown', onKey, true);
     box.remove(); box = null; cv = ctx = panel = null; hover = null; target = null;
     if (opener?.isConnected) opener.focus();

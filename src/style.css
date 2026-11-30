@@ -2526,3 +2526,14 @@ button.ntsmap__step:hover { color: var(--white); text-decoration: underline; }
 .item__hear { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--grey-3); font-size: 11px; background: var(--black); }
 .item__hear:hover, .item__hear:focus-visible { background: var(--white); color: var(--black); outline: none; }
 .artist-page__like .item__text { padding-right: 44px; }
+
+/* History › Tracks you've heard */
+.history-tabs { padding-bottom: 6px; }
+.heard__tools { display: flex; gap: 8px; padding: 6px 12px 10px; align-items: center; }
+.heard__search { flex: 1; min-width: 0; height: var(--btn-m); background: var(--black); color: var(--white); border: var(--rule); padding: 0 10px; font-size: 13px; }
+.heard__day { margin: 0; padding: 14px 12px 6px; font: 700 12px/1 "NTS Condensed", "Arial Narrow", Arial, sans-serif; text-transform: uppercase; color: var(--grey-2); border-bottom: var(--rule); }
+
+/* map: You */
+.ntsmap__you[aria-pressed="true"] { background: var(--white); color: #000; }
+.ntsmap__row--mine { background: linear-gradient(90deg, var(--grey-4) var(--mine), transparent var(--mine)); }
+.ntsmap__row--mine.is-never .ntsmap__rowname { color: var(--grey-2); }

@@ -1281,6 +1281,50 @@ document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); copyPlayLog(); }
 }, true);
 
+// ---- Tracks you've heard (kept on this computer only: heard.jsonl in the app's data folder) ----
+// A track counts once it has played for 30 seconds: archive tracks from the tracklist's times,
+// live ones from the live tracklist. Shown in History › Tracks and on the map.
+const Heard = (() => {
+  let cur = null;                // { key, since, logged, entry }
+  let cache = null;
+  const listeners = new Set();
+  function playingNow() {
+    const a = ArchivePlayer.state;
+    if (source === 'archive' && a.episode && a.playing) {
+      const c = TrackNotify.currentTrack();
+      if (!c) return null;
+      return { key: `a|${a.episode.show}/${a.episode.episode}#${c.idx}`, entry: { artist: c.track.artist, title: c.track.title, show: a.episode.show, episode: a.episode.episode, ep: a.episode.title, live: false } };
+    }
+    const t = source === 'live' && playing ? LiveNow?.track : null;
+    if (t) {
+      const info = showInfo(live?.results?.[channel]);
+      return { key: `l|${channel}|${t.artist}|${t.title}`, entry: { artist: t.artist, title: t.title, show: info.show, episode: info.episode, ep: info.title, live: true } };
+    }
+    return null;
+  }
+  function check() {
+    const n = playingNow();
+    if (!n) { if (cur) cur.since = null; return; }               // paused: the clock stops
+    if (!cur || cur.key !== n.key) { cur = { key: n.key, since: Date.now(), heard: 0, logged: false, entry: n.entry }; return; }
+    if (cur.since == null) { cur.since = Date.now(); return; }    // resumed
+    cur.heard += Date.now() - cur.since; cur.since = Date.now();
+    if (!cur.logged && cur.heard >= 30000) {
+      cur.logged = true;
+      const e = { at: Date.now(), ...cur.entry };
+      window.nts.heard?.add(e);
+      if (cache) cache.push(e);
+      listeners.forEach((fn) => fn(e));
+    }
+  }
+  setInterval(check, 3000);
+  ArchivePlayer.onChange(() => check());
+  return {
+    list: async () => (cache ||= (await window.nts.heard?.list().catch(() => [])) || []),
+    clear: async () => { await window.nts.heard?.clear(); cache = []; },
+    onAdd: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }
+  };
+})();
+
 // ---- The bar takes you back to what's playing: the episode and its tracklist, or the live channel ----
 function goToNowPlaying() {
   const a = ArchivePlayer.state;

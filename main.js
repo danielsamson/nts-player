@@ -216,6 +216,22 @@ ipcMain.handle('art:lookup', (_e, track, priority) => getArt(track && {
 // Open a link in the music app if it's installed (Spotify, Deezer, Apple Music),
 // otherwise on the web. Windows/macOS tell us whether something handles the scheme.
 const APP_SCHEMES = new Set(['spotify', 'deezer', 'music', 'musics', 'itmss']);
+// Tracks you've heard: kept only on this computer, one JSON line each in heard.jsonl
+// (the app's data folder). Nothing is sent anywhere.
+const heardFile = () => path.join(app.getPath('userData'), 'heard.jsonl');
+const clip = (x, n = 300) => (typeof x === 'string' ? x.slice(0, n) : '');
+ipcMain.handle('heard:add', (_e, h = {}) => {
+  if (!h.artist || !h.title) return false;
+  const row = { at: Number(h.at) || Date.now(), artist: clip(h.artist), title: clip(h.title), show: clip(h.show, 120), episode: clip(h.episode, 200), ep: clip(h.ep), live: !!h.live };
+  try { fs.appendFileSync(heardFile(), JSON.stringify(row) + '\n'); return true; } catch { return false; }
+});
+ipcMain.handle('heard:list', () => {
+  try {
+    return fs.readFileSync(heardFile(), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  } catch { return []; }
+});
+ipcMain.handle('heard:clear', () => { try { fs.writeFileSync(heardFile(), ''); } catch {} return true; });
+
 // npm run debug: the playback log in the terminal too, beside [my-nts]
 const DEBUG = process.argv.includes('--nts-debug');
 ipcMain.on('log:play', (_e, line) => { if (DEBUG && typeof line === 'string') console.log('[play]', line.slice(0, 500)); });

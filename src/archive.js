@@ -158,7 +158,8 @@ const Archive = (() => {
   function continueSection() {
     const all = History.all();
     const items = all.filter((h) => h.kind === 'archive' && h.duration && !h.finished && h.position > 30000).slice(0, 3);
-    if (!items.length) return all.length ? [sectionTitle('History', 'See all', () => go({ type: 'history' }))] : [];
+    // always there: History (episodes) and the tracks you've heard
+    if (!items.length) return [sectionTitle('Your listening', 'History & tracks', () => go({ type: 'history', kind: all.length ? 'episodes' : 'tracks' }))];
     const list = el('div', 'items');
     items.forEach((h) => list.append(historyRow(h)));
     return [sectionTitle('Continue listening', 'History', () => go({ type: 'history' })), list];
@@ -166,14 +167,71 @@ const Archive = (() => {
 
   // Full history page
   function renderHistory() {
-    const items = History.all();
     const head = backBar('History');
-    if (!items.length) { root.replaceChildren(head, el('p', 'archive__status', 'Nothing here yet.')); return; }
+    const tabs = el('div', 'chart-tabs history-tabs');
+    tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'History');
+    const kind = current.kind || 'episodes';
+    [['episodes', 'Episodes'], ['tracks', 'Tracks you’ve heard']].forEach(([k, label]) => {
+      const b = el('button', 'tag chart-tab', label);
+      b.setAttribute('aria-pressed', String(k === kind));
+      b.addEventListener('click', () => { current.kind = k; render(); });
+      tabs.append(b);
+    });
+    if (kind === 'tracks') { renderHeard(head, tabs); return; }
+    const items = History.all();
+    if (!items.length) { root.replaceChildren(head, tabs, el('p', 'archive__status', 'Nothing here yet.')); return; }
     const clear = el('button', 'archive__more', 'Clear history');
     clear.addEventListener('click', () => { History.clear(); render(); });
     const list = el('div', 'items');
     items.forEach((h) => list.append(historyRow(h)));
-    root.replaceChildren(head, list, clear);
+    root.replaceChildren(head, tabs, list, clear);
+  }
+
+  // Every track you've heard (30 seconds or more), newest first, by day. Kept on this computer only.
+  async function renderHeard(head, tabs) {
+    const box = el('div', 'heard');
+    root.replaceChildren(head, tabs, box);
+    const all = (await Heard.list()).slice().reverse();
+    if (current.type !== 'history' || current.kind !== 'tracks') return;
+    if (!all.length) {
+      box.append(el('p', 'archive__status', 'Tracks you hear (for 30 seconds or more) collect here, on this computer only. Nothing yet.'));
+      return;
+    }
+    const artists = new Set(all.map((h) => Chart.norm(Artists.split(h.artist)[0] || h.artist)));
+    const tracks = new Set(all.map((h) => Chart.key(h.artist, h.title)));
+    const summary = el('p', 'chart-box__span', `${tracks.size.toLocaleString()} tracks by ${artists.size.toLocaleString()} artists, since ${new Date(all[all.length - 1].at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}. Kept on this computer only.`);
+    const tools = el('div', 'heard__tools');
+    const search = el('input', 'heard__search');
+    search.type = 'search'; search.placeholder = 'Filter by artist, track or show'; search.setAttribute('aria-label', 'Filter');
+    const onMap = el('button', 'mynts-btn', 'See it on the NTS map');
+    onMap.addEventListener('click', () => NtsMap.open({ mine: true }));
+    tools.append(search, onMap);
+    const list = el('div');
+    const paint = () => {
+      const q = Chart.norm(search.value);
+      const rows = q ? all.filter((h) => Chart.norm(`${h.artist} ${h.title} ${h.ep}`).includes(q)) : all;
+      list.replaceChildren();
+      let day = '';
+      let ol = null;
+      rows.slice(0, 500).forEach((h) => {
+        const d = new Date(h.at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+        if (d !== day) { day = d; list.append(el('h3', 'heard__day', d)); ol = el('ol', 'tracks archive-tracks'); list.append(ol); }
+        const li = trackRow({ artist: h.artist, title: h.title, time: new Date(h.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) }, {
+          title: 'Open track', onClick: () => go({ type: 'track', artist: h.artist, title: h.title }),
+          onPlay: () => (h.episode && !h.live ? Archive.playTrackIn(h.show, h.episode, { title: h.title }) : Archive.playTrack({ artist: h.artist, title: h.title }))
+        });
+        li.querySelector('.track__play').title = h.live ? 'Play it where a show played it' : `Play it again in ${h.ep}`;
+        li.querySelector('.track__text').append(el('span', 'chart-row__count', `${h.live ? 'Live · ' : ''}${h.ep || ''}`));
+        ol.append(li);
+      });
+      if (rows.length > 500) list.append(el('p', 'archive__status', `Showing the latest 500 of ${rows.length.toLocaleString()}. Filter to find older ones.`));
+      if (!rows.length) list.append(el('p', 'archive__status', 'Nothing matches.'));
+    };
+    search.addEventListener('input', paint);
+    paint();
+    const clear = el('button', 'archive__more', 'Clear tracks you’ve heard');
+    clear.addEventListener('click', async () => { if (!confirm('Clear the list of tracks you’ve heard? This can’t be undone.')) return; await Heard.clear(); render(); });
+    box.append(summary, tools, list, clear);
   }
 
   // Home: what's on air now, NTS 1 and NTS 2
@@ -1726,6 +1784,7 @@ const Archive = (() => {
       return false;
     },
     showArtist(name) { started = true; go({ type: 'artist', name }); },
+    showHistory(kind = 'episodes') { started = true; go({ type: 'history', kind }); },
     wasAutoplayed: (show, episode) => autoplayed === `${show}/${episode}`,
     showTrack(artist, title, { fromLive } = {}) {
       started = true;

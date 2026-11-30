@@ -171,6 +171,12 @@ async function mockAccount() {
     await waitFor(() => !document.querySelector('.ntsmap'), null, { timeout: 5000 });
   });
 
+  await test('History lists the tracks you have heard', async () => {
+    await win.evaluate(() => Archive.showHistory('tracks'));
+    await waitFor(() => /Tracks you hear|tracks by/.test(document.querySelector('.heard')?.textContent || ''), null, { timeout: 15000, what: 'the tracks view' });
+    await win.evaluate(() => Archive.home());
+  });
+
   await test('Explore: a mood and a genre list episodes', async () => {
     await win.click('#homeBtn');
     await win.waitForSelector('.moods .mood', { timeout: 30000 });

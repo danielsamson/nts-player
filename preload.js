@@ -4,6 +4,12 @@ contextBridge.exposeInMainWorld('nts', {
   api: (path) => ipcRenderer.invoke('nts:api', path),
   chart: (name) => ipcRenderer.invoke('charts:get', name),
   logPlay: (line) => ipcRenderer.send('log:play', String(line)),
+  // tracks you've heard, kept on this computer only
+  heard: {
+    add: (h) => ipcRenderer.invoke('heard:add', h),
+    list: () => ipcRenderer.invoke('heard:list'),
+    clear: () => ipcRenderer.invoke('heard:clear')
+  },
   copy: (text) => ipcRenderer.invoke('clipboard:write', text),
   focus: () => ipcRenderer.invoke('win:focus'),
   setWide: (wide) => ipcRenderer.invoke('win:set-wide', wide),

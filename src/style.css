@@ -2540,3 +2540,8 @@ button.ntsmap__step:hover { color: var(--white); text-decoration: underline; }
 
 .ntsmap__row--ep { grid-template-columns: 24px minmax(0, 1fr); }
 .ntsmap__kind--gap { margin-top: 8px; }
+
+/* episode page: episodes like this one */
+.like-this .like-this__go { margin: 0 12px 12px; }
+.like-this .item__text { padding-right: 44px; }
+.like-this__group { padding: 12px 12px 4px; }

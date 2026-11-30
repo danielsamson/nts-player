@@ -1399,6 +1399,146 @@ const Archive = (() => {
     return { ep, info };
   }
 
+  // ---- Episodes like this one: the ones that share its records (rare records count most) ----
+  // For each track, NTS track search says which other episodes played it; episodes are ranked by
+  // what they share, a record few episodes played counting for much more than one everybody did.
+  // Works for one-off guest mixes too: it's the records, not the show, that are compared.
+  const likeCache = new Map();
+  function episodesLike(show, episode, tracks, onUpdate) {
+    const key = `${show}/${episode}`;
+    if (likeCache.has(key)) { const r = likeCache.get(key); onUpdate(r.list, true); return; }
+    const acc = new Map();             // "show/episode" -> { show, episode, title, date, score, shared: [] }
+    const seen = new Set();
+    const todo = tracks.filter((t) => t.artist && t.title && !/^(id|unknown|untitled)$/i.test(String(t.title).trim()))
+      .filter((t) => { const k = Chart.key(t.artist, t.title); if (seen.has(k)) return false; seen.add(k); return true; });
+    // and the artists: another record by the same artist counts too, for less than the same record
+    const artists = [...new Set(todo.flatMap((t) => Artists.split(t.artist)).map((a) => a.trim()).filter((a) => a.length > 1 && !/^(unknown|various|va)$/i.test(a)))];
+    const jobs = [...todo.map((t) => ({ kind: 'track', t })), ...artists.map((a) => ({ kind: 'artist', a }))];
+    // similar vibes: the artists that go with these ones ("If you like"), the most often suggested
+    // first; episodes playing them count for less, but find kindred mixes with nothing exactly shared
+    const kinReady = Promise.all(artists.slice(0, 30).map((a) => Artists.get(a).catch(() => null))).then((found) => {
+      const mine = new Set(artists.map((a) => Chart.norm(a)));
+      const votes = new Map();
+      found.forEach((r) => (r?.x?.like || []).forEach(([name], k) => {
+        if (mine.has(Chart.norm(name))) return;
+        votes.set(name, (votes.get(name) || 0) + (8 - Math.min(7, k)));
+      }));
+      [...votes].sort((a, b) => b[1] - a[1]).slice(0, 10).forEach(([name]) => jobs.push({ kind: 'kin', a: name }));
+    });
+    let next = 0, done = 0, stopped = false;
+    const pendingArtists = [];          // applied once the tracks are all in (so a shared record isn't counted twice)
+    // one shared record is enough if it's a rare one; common ones need company
+    const exact = (x) => x.shared.length + x.sharedArtists.size;
+    const ranked = () => {
+      const all = [...acc.values()];
+      const main = all.filter((x) => exact(x) && x.score >= 0.5).sort((a, b) => b.score - a.score || b.shared.length - a.shared.length);
+      // similar vibes: nothing (or little) exactly shared, but several of the related artists
+      const inMain = new Set(main.slice(0, 10));
+      const vibes = all.filter((x) => !inMain.has(x) && (x.kin?.size || 0) >= 2).sort((a, b) => (b.kin.size - a.kin.size) || b.score - a.score);
+      main.vibes = vibes;
+      return main;
+    };
+    const addKin = (p, w, artist) => {
+      const k = `${p.show}/${p.episode}`;
+      const x = acc.get(k) || { show: p.show, episode: p.episode, title: p.title, date: p.date, img: p.img, score: 0, shared: [], sharedArtists: new Set() };
+      x.kin ||= new Set();
+      if (!x.kin.has(artist)) { x.kin.add(artist); x.score += w; }
+      acc.set(k, x);
+    };
+    const add = (p, w, what, artist) => {
+      const k = `${p.show}/${p.episode}`;
+      const x = acc.get(k) || { show: p.show, episode: p.episode, title: p.title, date: p.date, img: p.img, score: 0, shared: [], sharedArtists: new Set() };
+      if (what) { x.score += w; x.shared.push(what); x.trackArtists = new Set([...(x.trackArtists || []), ...Artists.split(what.split(' – ')[0]).map((a) => Chart.norm(a))]); }
+      // an artist counts only when it isn't already there through a shared record
+      else if (!x.sharedArtists.has(artist) && !x.trackArtists?.has(Chart.norm(artist))) { x.score += w; x.sharedArtists.add(artist); }
+      acc.set(k, x);
+    };
+    const work = async () => {
+      while (next < jobs.length && !stopped) {
+        const job = jobs[next++];
+        if (job.kind === 'kin') {
+          const plays = await Archive.artistPlays(job.a).catch(() => new Map());
+          const eps = [...plays].flatMap(([sl, l]) => l.map((q) => ({ show: sl, episode: q.episode, title: q.title, date: q.date, img: '' })))
+            .filter((q) => !(q.show === show && q.episode === episode));
+          const w = 0.5 / Math.log(2 + eps.length);
+          pendingArtists.push(() => eps.forEach((q) => addKin(q, w, job.a)));
+          done++;
+          if (done % 4 === 0 || done === jobs.length) onUpdate(ranked(), done === jobs.length, done, jobs.length);
+          continue;
+        }
+        if (job.kind === 'artist') {
+          // episodes that played anything by them (track search, up to 100); rare artists count more
+          const plays = await Archive.artistPlays(job.a).catch(() => new Map());
+          const eps = [...plays].flatMap(([sl, l]) => l.map((q) => ({ show: sl, episode: q.episode, title: q.title, date: q.date, img: '' })))
+            .filter((q) => !(q.show === show && q.episode === episode));
+          const w = 1 / Math.log(2 + eps.length);
+          pendingArtists.push(() => eps.forEach((q) => add(q, w, null, job.a)));
+          done++;
+          if (done % 4 === 0 || done === jobs.length) onUpdate(ranked(), done === jobs.length, done, jobs.length);
+          continue;
+        }
+        const t = job.t;
+        const res = await api(`/api/v2/search?q=${enc(`${t.artist} ${t.title}`.slice(0, 200))}&version=2&offset=0&limit=50&types[]=track`).catch(() => null);
+        const plays = [];
+        for (const x of res?.results || []) {
+          if (x.article_type !== 'track' || !TrackInfo.sameTrack(x, t)) continue;
+          const p = parsePath(x.article?.path);
+          if (!p?.episode || (p.show === show && p.episode === episode) || plays.some((q) => q.episode === p.episode)) continue;
+          plays.push({ ...p, title: x.article?.title, date: x.local_date, img: x.image?.small || '' });
+        }
+        // rarity: a record on 2 other episodes says a lot, on 50 hardly anything
+        const w = 1.5 / Math.log(2 + plays.length);
+        for (const p of plays) { add(p, w, `${t.artist} – ${t.title}`); const x = acc.get(`${p.show}/${p.episode}`); if (!x.img && p.img) x.img = p.img; }
+        done++;
+        if (done % 4 === 0 || done === jobs.length) onUpdate(ranked(), done === jobs.length, done, jobs.length);
+      }
+    };
+    kinReady.catch(() => {}).then(() => Promise.all([0, 1, 2, 3].map(work))).then(() => { pendingArtists.forEach((f) => f()); likeCache.set(key, { list: ranked() }); onUpdate(ranked(), true, jobs.length, jobs.length); });
+    return () => { stopped = true; };
+  }
+  function likeThisSection(show, episode, tracks) {
+    const head = sectionTitle('Episodes like this one');
+    const box = el('div', 'like-this');
+    const intro = el('p', 'archive__status', 'From any show, by vibe: episodes that play these records, these artists, or artists like them (rare ones count most). Good for one-off guest mixes too.');
+    const go2 = el('button', 'mynts-btn mynts-btn--main like-this__go', 'Find episodes like this');
+    const list = el('div', 'items');
+    const status = el('p', 'archive__status');
+    go2.addEventListener('click', () => {
+      go2.hidden = true; intro.hidden = true;
+      status.textContent = 'Looking through the tracklist…';
+      episodesLike(show, episode, tracks, (rows, finished, done, total) => {
+        if (!box.isConnected) return;
+        status.textContent = finished ? (rows.length || rows.vibes?.length ? '' : 'No other episodes share enough of these records or artists to say.') : `Checked ${done} of ${total} tracks and artists…`;
+        const card = (x) => {
+          const nt = x.shared.length, na = x.sharedArtists.size, nk = x.kin?.size || 0;
+          const what = [nt ? `${nt} track${nt === 1 ? '' : 's'}` : '', na ? `${na} artist${na === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+          const seenN = new Set();
+          const names = [...x.shared.flatMap((s2) => Artists.split(s2.split(' – ')[0])), ...x.sharedArtists]
+            .filter((v) => { const k = Chart.norm(v); if (seenN.has(k)) return false; seenN.add(k); return true; }).slice(0, 3).join(', ');
+          const r = row({
+            img: x.img, title: x.title || x.episode,
+            meta: `${x.show === show ? 'Same show · ' : ''}${what ? `Shares ${what}: ${names}` : ''}${what && nk ? ' · ' : ''}${nk ? `similar artists: ${[...x.kin].slice(0, 3).join(', ')}` : ''}${x.date ? ` · ${x.date}` : ''}`,
+            onClick: () => go({ type: 'episode', show: x.show, episode: x.episode })
+          });
+          const p = el('span', 'item__hear', '▶');
+          p.setAttribute('role', 'button'); p.tabIndex = 0; p.title = `Play ${x.title}`;
+          const play = (e) => { e.stopPropagation(); Archive.playFrom(x.show, x.episode, 0); };
+          p.addEventListener('click', play);
+          p.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); play(e); } });
+          r.append(p);
+          return r;
+        };
+        const vibes = rows.vibes || [];
+        list.replaceChildren(
+          ...(rows.length ? [el('p', 'ntsmap__kind like-this__group', 'Same records & artists'), ...rows.slice(0, 8).map(card)] : []),
+          ...(vibes.length ? [el('p', 'ntsmap__kind like-this__group', 'Similar vibes'), ...vibes.slice(0, 8).map(card)] : []));
+        if (finished && !rows.length && vibes.length) status.textContent = '';
+      });
+    });
+    box.append(intro, go2, status, list);
+    return [head, box];
+  }
+
   async function renderEpisode(show, episode) {
     try {
       const { ep, info } = await fetchEpisode(show, episode);
@@ -1502,6 +1642,7 @@ const Archive = (() => {
       if (tracks.length) head.append(notifyToggle());
       const parts = [backBar(info.date), wrap, head];
       parts.push(tracks.length ? list : el('p', 'archive__status', 'No tracklist for this episode.'));
+      if (tracks.length >= 3) parts.push(...likeThisSection(show, episode, tracks));
       root.replaceChildren(...parts);
       episodeView = { show, episode, tracks, list, paintPlay };
       MyNTS.mount(mynts, show, episode, { trackButtons: saveButtons, origin: info });
